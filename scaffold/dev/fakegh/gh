@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""A stand-in for `gh` that answers `gh api` from a FakeGitHub saved in $FAKE_GH_STATE.
+
+It takes the tool's calls and the `gh api [options] <path>` an agent types by hand, with -X/--method,
+-f/--raw-field, -F/--field, --input, -i/--include and -H/--header (accepted and ignored). As in gh, the method is GET,
+or POST when a field or an input is given; fields make up a JSON body, except that they go to the query string of a
+GET or of a request whose body is an input. A field named key[subkey]... nests objects in the body, as in gh; array
+fields, key[]=value, are not supported. The path is under repos/, with or without a leading slash, and may name
+the repository as {owner}/{repo}. Anything else exits 2 with one line saying what is not supported.
+"""
+import sys
+sys.dont_write_bytecode = True
+
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
+from dataclasses import dataclass, field  # noqa: E402
+from pathlib import Path  # noqa: E402
+from urllib.parse import urlencode  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from dev.fake_github import FakeGitHub  # noqa: E402
+from firstsession.github import GhError  # noqa: E402
+
+# Every option taken, by each of its names, as its long name; -i/--include is the only one without a value.
+WITH_VALUE = {"-X": "--method", "--method": "--method", "-f": "--raw-field", "--raw-field": "--raw-field",
+              "-F": "--field", "--field": "--field", "--input": "--input", "-H": "--header", "--header": "--header"}
+INCLUDE = ("-i", "--include")
+_INTEGER = re.compile(r"[+-]?[0-9]+")
+_NESTED = re.compile(r"([^\[\]]+)((?:\[[^\[\]]+\])+)")      # key[subkey]..., each name non-empty
+
+
+class Refused(Exception):
+    """A command line the stand-in will not run; the message is the one line it prints."""
+
+
+@dataclass
+class Call:
+    path: str
+    method: str | None = None
+    fields: list[tuple[str, str, bool]] = field(default_factory=list)   # (key, value, typed: given with -F)
+    input: str | None = None
+    include: bool = False
+
+
+def parse(args: list[str]) -> Call:
+    if args[:1] != ["api"]:
+        raise Refused(f"only `gh api` is supported, not `{' '.join(['gh', *args[:1]])}`")
+    call, paths, rest = Call(""), [], iter(args[1:])
+    for arg in rest:
+        if not arg.startswith("-") or arg == "-":
+            paths.append(arg)
+            continue
+        if arg.startswith("--"):
+            name, eq, value = arg.partition("=")
+            attached = value if eq else None
+        else:
+            name, attached = arg[:2], arg[2:] or None
+        if name in INCLUDE and attached is None:
+            call.include = True
+            continue
+        option = WITH_VALUE.get(name)
+        if option is None:
+            raise Refused(f"the option {arg} is not supported")
+        value = attached if attached is not None else next(rest, None)
+        if value is None:
+            raise Refused(f"{name} needs a value")
+        if option == "--method":
+            call.method = value.upper()
+        elif option == "--input":
+            call.input = value
+        elif option in ("--raw-field", "--field"):
+            key, eq, item = value.partition("=")
+            if not eq:
+                raise Refused(f"{name} takes key=value, not {value}")
+            if ("[" in key or "]" in key) and not _NESTED.fullmatch(key):
+                raise Refused(f"array fields and field names such as {key} are not supported")
+            call.fields.append((key, item, option == "--field"))
+    if len(paths) != 1:
+        raise Refused(f"api takes one endpoint path, not {len(paths)}")
+    call.path = paths[0].removeprefix("/")
+    if not call.path.startswith("repos/"):
+        raise Refused(f"only endpoints under repos/ are supported, not {paths[0]}")
+    return call
+
+
+def read(source: str) -> str:
+    """The text of a file, or of standard input for "-"."""
+    if source == "-":
+        return sys.stdin.read()
+    try:
+        with open(source, encoding="utf-8", newline="") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        raise Refused(f"cannot read {source}: {e}") from e
+
+
+def typed(value: str):
+    """A -F value as gh converts it: true, false, null and integers to JSON, @<file> and @- to their text."""
+    if value in ("true", "false"):
+        return value == "true"
+    if value == "null":
+        return None
+    if _INTEGER.fullmatch(value):
+        return int(value)
+    return read(value[1:]) if value.startswith("@") else value
+
+
+def nest(values: dict) -> dict:
+    """The JSON body of the fields: a key[subkey]... name puts its value in nested objects."""
+    body: dict = {}
+    for key, value in values.items():
+        match = _NESTED.fullmatch(key)
+        names = [match.group(1), *re.findall(r"\[([^\[\]]+)\]", match.group(2))] if match else [key]
+        target = body
+        for name in names[:-1]:
+            target = target.setdefault(name, {})
+            if not isinstance(target, dict):
+                raise Refused(f"the field {key} nests under {name}, which another field gives a value")
+        if isinstance(target.get(names[-1]), dict):
+            raise Refused(f"the field {key} gives a value to {names[-1]}, which other fields nest under")
+        target[names[-1]] = value
+    return body
+
+
+def _in_query(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "" if value is None else str(value)
+
+
+def request(call: Call, fake: FakeGitHub) -> tuple[str, str, str | None]:
+    """(method, path, body text or None) of the call to the fake."""
+    values = {key: typed(value) if is_typed else value for key, value, is_typed in call.fields}
+    method = call.method or ("POST" if call.fields or call.input is not None else "GET")
+    path = call.path.replace("{owner}", fake.owner).replace("{repo}", fake.repo)
+    if call.input is not None:
+        text = read(call.input)
+        body, query = (text if text.strip() else None), values
+    elif method == "GET":
+        body, query = None, values
+    else:
+        body, query = (json.dumps(nest(values)) if values else None), {}
+    if query:
+        path += ("&" if "?" in path else "?") + urlencode(sorted((k, _in_query(v)) for k, v in query.items()))
+    return method, path, body
+
+
+def main(args: list[str]) -> int:
+    state_file = os.environ.get("FAKE_GH_STATE")
+    try:
+        call = parse(args)
+        if not state_file:
+            raise Refused("FAKE_GH_STATE is not set")
+        state = Path(state_file)
+        try:
+            fake = FakeGitHub.load(json.loads(read(state_file)))
+        except (ValueError, KeyError, TypeError) as e:
+            raise Refused(f"cannot load the fake GitHub from {state_file}: {type(e).__name__}: {e}") from e
+        method, path, body = request(call, fake)
+    except Refused as e:
+        print(f"fake gh: {e}", file=sys.stderr)
+        return 2
+    argv = ["gh", "api", "--include", "--method", method, path] + (["--input", "-"] if body is not None else [])
+    try:
+        code, out, err = fake.runner(argv, body)
+    except GhError as e:
+        code, out, err = 1, "", str(e)
+    state.write_text(json.dumps(fake.dump()), encoding="utf-8")
+    sys.stdout.write(out if call.include else out.partition("\n\n")[2])
+    if err:
+        print(err, file=sys.stderr)
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
