@@ -37,6 +37,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # ADR-0001 fixes PostgreSQL 18; a new major is revisited at the freeze (#36).
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
     labels:
       - area:devops
     commit-message:
