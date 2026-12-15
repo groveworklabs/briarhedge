@@ -13,3 +13,10 @@ indent_style = tab
 
 [*.md]
 trim_trailing_whitespace = false
+
+[*.py]
+indent_size = 4
+max_line_length = 88
+
+[*.rego]
+indent_style = tab

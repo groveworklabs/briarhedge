@@ -4,3 +4,11 @@
 *.yaml text eol=lf
 *.json text eol=lf
 *.md text eol=lf
+*.py text eol=lf
+*.pyi text eol=lf
+*.rego text eol=lf
+*.toml text eol=lf
+*.html text eol=lf
+*.sql text eol=lf
+uv.lock text eol=lf linguist-generated=true
+*.tar.gz binary
