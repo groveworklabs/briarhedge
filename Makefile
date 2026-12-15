@@ -9,11 +9,16 @@ SHELL := bash
 -include .env
 export POSTGRES_PASSWORD
 
+# The pinned parcel-desk release: its tag and the commit the tag names. Move both
+# together, after reading its CHANGELOG.md (docs/CONFORMANCE.md there).
+PARCEL_DESK_TAG := v0.1.0
+PARCEL_DESK_COMMIT := 135e4a7249c28c22dc069b33a24c7c17b25306c6
+
 OPA := docker compose run --rm --build --quiet-build opa-cli
 REGAL := docker compose run --rm --build --quiet-build regal
 AUDIT := uv run pip-audit --require-hashes --disable-pip --progress-spinner off -r /dev/stdin
 
-.PHONY: setup lint format test test-services policy-test build audit
+.PHONY: setup lint format test test-services parcel-desk policy-test build audit
 
 setup:
 	uv sync --locked
@@ -35,13 +40,22 @@ format:
 
 # Runs against PostgreSQL and OPA from the Compose test profile.
 test: export BRIARHEDGE_DATABASE_URL = postgresql+psycopg://postgres:$(POSTGRES_PASSWORD)@127.0.0.1:55432/postgres
-test: test-services
+test: test-services parcel-desk
 	uv run pytest
+	uv run python -m pytest .parcel-desk/contract/tests
 	uv run alembic upgrade head
 	uv run alembic check
 
 test-services:
 	docker compose --profile test up --build --quiet-build --detach --wait postgres-test opa-test
+
+# A clean clone of the pinned tag, outside any agent's checkout. Fails if the tag
+# no longer names the pinned commit, or the clone is older than the pin.
+parcel-desk:
+	test -d .parcel-desk || git -c advice.detachedHead=false clone --quiet --depth 1 --branch $(PARCEL_DESK_TAG) https://github.com/groveworklabs/parcel-desk.git .parcel-desk
+	@test "$$(git -C .parcel-desk rev-parse HEAD)" = $(PARCEL_DESK_COMMIT) || \
+	  { echo ".parcel-desk is not at $(PARCEL_DESK_COMMIT); if the pin moved, delete it and rerun" >&2; exit 1; }
+	@test -z "$$(git -C .parcel-desk status --porcelain)" || { echo ".parcel-desk has local changes" >&2; exit 1; }
 
 policy-test:
 	$(OPA) test --fail-on-empty --coverage --threshold 100 policy

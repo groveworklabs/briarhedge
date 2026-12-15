@@ -15,6 +15,9 @@ Thumbs.db
 # Scratch
 tmp/
 
+# The clone of the pinned parcel-desk tag (make parcel-desk)
+.parcel-desk/
+
 # Python: virtual environments, bytecode, build output and test caches
 .venv/
 __pycache__/
