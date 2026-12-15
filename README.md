@@ -1,44 +1,64 @@
-<!-- scaffold:template-readme -->
-# Scaffold
+# Briarhedge
 
-Scaffold is a GitHub template repository for starting a software project from a clear, well-founded direction. In a repository made from it, an AI coding agent runs a first session that turns your brief idea into a researched stack decision, a roadmap to `v1.0.0` and the project's documents, carried by one docs pull request for you to review and merge, and that sets up the repository on GitHub before opening the pull request, with issues mirroring the roadmap, branch protection and security scanning.
+Policy and human approval for a coding agent's MCP tool calls.
 
-> **Status:** rehearsed against a fake GitHub, and not yet run against live GitHub.
+> **Status:** pre-release. There is no code yet: the first phase, `v0.1.0`, starts with the scaffold sub-issue, and none of the capabilities below is available.
 
-## Use it
+## Why Briarhedge?
 
-1. Create a repository from this template: **Use this template → Create a new repository**.
-2. Optionally, replace this README with a short brief: what you want to build, for whom, and anything you have already decided. A few lines are enough.
-3. Open an agent session in the new repository and state your idea, such as "I want to make a habit tracking app", or say "run the first session".
+A reviewer approves a receipt preview for one patch. The agent revises the patch, resumes an old workflow and presents the earlier approval. A broad "approved for this session" flag leaves the reviewer guessing which version will run.
 
-The agent finds its instructions through `AGENTS.md`. It asks only what your brief leaves open, then waits for you at four points: to confirm its playback of your brief, to approve the direction (Gate 1), to approve the roadmap (Gate 2), and, at the end, until you say you are satisfied with the pull request, before it removes Scaffold's own files and hands the pull request to you to merge. Approving the roadmap (Gate 2) is what authorises the agent to create the issues and change the repository's settings, and issues cannot be deleted through the API, so any made from a roadmap you later change stay for you to close. The agent hands you any step its credential is refused, with the command to run or the settings page to visit.
+Briarhedge binds each approval to the exact proposed action, checks the evidence and the policy again when the action runs, and writes the effect at most once per operation, even when a response is lost. Its policy is Rego, evaluated by Open Policy Agent, and a policy maintainer can replay recorded requests against a proposed rule change before adopting it.
 
-## What the first session delivers
+It is a local, zero-cost demonstration of which guarantees come from policy evaluation and which need transactional application logic. It is one of the [Grovework Labs](https://github.com/groveworklabs) flagship trio, with Latticevine, whose workflow calls the gateway, and Twinseed, which grades it.
 
-The full list, with how each item is checked, is in [`scaffold/DELIVERABLES.md`](scaffold/DELIVERABLES.md). In short:
+## Architecture
 
-- a product specification, `docs/PRODUCT.md`;
-- a stack decision, `docs/adr/0001-<slug>.md`, made by comparing your idea with real projects in its domain;
-- a roadmap, `docs/ROADMAP.md`, with a `v1.0.0` milestone, one epic per phase and sub-issues on GitHub, starting with the code scaffold;
-- a product README, `AGENTS.md` with its Claude Code and Copilot entry points, `CONTRIBUTING.md`, `SECURITY.md`, a license, and issue and pull request templates;
-- workflows that check pull request conventions, scan for secrets and run CodeQL, and Dependabot for GitHub Actions;
-- a `Protect main` ruleset; merge settings that squash with the pull request title, allow no merge commits and delete merged branches; and GitHub's security features, wherever GitHub offers them to the repository;
-- one docs pull request carrying the files above, opened after the GitHub setup, with a readiness report that covers both.
+```mermaid
+flowchart LR
+    Agent["MCP client"] -- "bearer token" --> GW["Gateway<br>MCP endpoint"]
+    GW --> RUN["Checker runner"]
+    RUN --> CO["Checkout of the<br>pinned Parcel Desk app"]
+    GW --> OPA["OPA server"]
+    GW --> PG[("PostgreSQL")]
+    Reviewer --> RV["Review service"]
+    RV --> PG
+```
 
-The session ends by removing Scaffold's own files, so none of them reach `main` when you merge.
+The agent reaches only the gateway, which asks the checker runner for evidence about the agent's checkout and asks OPA for a decision. A consequential action waits for a reviewer on the review service, a separate process with its own sign-in. When the agent repeats the call, the gateway checks everything again and writes the preview in one PostgreSQL transaction. The guarantees and data model are in the [product specification](docs/PRODUCT.md).
 
-## Requirements
+## Capabilities (`v1.0.0` scope)
 
-- An AI coding agent that can run commands in the repository, and open web pages for the research.
-- The GitHub CLI, `gh`, signed in with write access to the repository. The repository's default branch is `main` and its issues are turned on; the agent checks both first.
-- Python 3.11 or later, for the setup tool, which uses only the standard library.
-- A public repository, for every protection. On the GitHub Free plan, GitHub offers rulesets, secret scanning with push protection, and code scanning only to public repositories, and it offers private vulnerability reporting only to public repositories on any plan. In a private repository, the first session records each feature GitHub declines as not available, and `SECURITY.md` states each gap and what covers it.
+Planned for `v1.0.0`; none is available yet.
 
-## What it will not do
+- **Three MCP tools** on a pinned copy of the shared Parcel Desk application: `read_receipt`, `check_patch` and `publish_preview`, each authenticated and decided by policy.
+- **Evidence the gateway fetches itself** from a configured checker; the agent will name a project and an operation, never a digest, verdict, diff or path.
+- **A review page** where a separate reviewer will see the exact diff, its digests, the test summary and the expiry, and approve or reject.
+- **Approvals bound to one exact action,** consumed in the same transaction that writes the preview, so a changed patch, a new policy or an expired approval will write nothing.
+- **One preview per operation,** however many times the agent retries.
+- **Policy replay** of a corpus of synthetic requests against two policy bundles, with newly permitted actions flagged in CI.
+- **A decision log, a preview listing and a governance case export** for auditors and for Twinseed, holding identifiers and digests, never content.
 
-- Write product code, build files or language CI. They come with the first sub-issue of `v0.1.0`, once the stack is decided.
-- Merge or approve the pull request. You review it and merge it.
+## Tech Stack
 
-## Working on Scaffold itself
+Python 3.12+ throughout, with asyncio:
 
-Read [`scaffold/dev/README.md`](scaffold/dev/README.md). The `scaffold/dev/` directory is removed at the start of every first session.
+- the official MCP SDK over Streamable HTTP for the agent's endpoint;
+- FastAPI with Jinja2 for the review page;
+- an Open Policy Agent server loading a Rego bundle;
+- PostgreSQL 18 through SQLAlchemy Core and Alembic;
+- Docker Compose to run it all on loopback.
+
+The reasons, and the alternatives weighed, are in [ADR-0001](docs/adr/0001-async-python-gateway-opa-server-postgresql.md).
+
+## Documentation
+
+- [Product specification](docs/PRODUCT.md)
+- [Roadmap to `v1.0.0`](docs/ROADMAP.md)
+- [Stack decision](docs/adr/0001-async-python-gateway-opa-server-postgresql.md)
+- [Agent guide](AGENTS.md)
+- [Contributing](CONTRIBUTING.md) and [security policy](SECURITY.md)
+
+## License
+
+MIT. See [LICENSE](LICENSE).

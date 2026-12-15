@@ -50,7 +50,13 @@ A pull request from such a branch closes no issue.
 
 > Automated dependency bots (`dependabot/*`, `renovate/*`) are automatically exempted by CI.
 
-<!-- scaffold:write documents.md#contributing-branch-examples -->
+**Examples:**
+
+- `chore/2-scaffold-repository-and-ci`: the scaffold sub-issue
+- `feat/11-dispatch-an-approved-preview`: the sub-issue "Dispatch an approved preview in one transaction"
+- `fix/20-block-when-opa-returns-no-result`: a fix under the sub-issue "Block on policy, checker and database failures"
+- `docs/explain-the-one-person-confirmation`: a documentation change with no sub-issue; its pull request closes no issue
+- `release/40-tag-v1.0.0`: the release sub-issue "Tag v1.0.0-rc.1 and v1.0.0"
 
 ---
 
@@ -67,7 +73,13 @@ Use `!` before `:` (e.g., `feat(api)!: ...`) for breaking changes.
 
 > **Enforced automatically:** The `PR Conventions` GitHub Actions workflow validates both the branch name and PR title on every pull request.
 
-<!-- scaffold:write documents.md#contributing-title-examples -->
+**Examples:**
+
+- `feat(gateway): hold publish_preview for review`
+- `fix(evidence): deny an unrecognised checker verdict`
+- `feat(policy): compare two policy bundles over the corpus`
+- `docs: add the product specification and the roadmap to v1.0.0`
+- `feat(policy)!: require version 2 of the policy input`
 
 ---
 
@@ -91,7 +103,19 @@ Before requesting review or merging a PR, verify:
 2. PR links its one sub-issue with `Closes #N`, or `Refs #N` if a later PR will complete it.
 3. Tests cover both happy paths and failure/edge cases, and pass.
 
-<!-- scaffold:write documents.md#contributing-invariants -->
+4. **Briarhedge invariants** (when the change touches application code, policy or configuration):
+   - Any failed, missing or out-of-range answer from OPA blocks the action and is recorded as an operational error, with the reported bundle revision (`AGENTS.md` invariant 1).
+   - A preview is written only after a fresh checker pass whose digests equal the approval's, checked in Python as well as in policy; nothing caches a checker or OPA answer (invariant 2).
+   - Dispatch compares every field of the action record, the policy revision and the expiry, on PostgreSQL's clock (invariant 3).
+   - The dispatch keeps its order: completed and rejected operations answered first, the checker run with no connection held, then one transaction that locks the operation and inserts the preview (invariant 4).
+   - The unique constraints and the one-open-review index stay, and a retry of a completed operation writes nothing (invariant 5).
+   - The principal comes only from the verified token, and no tool parameter carries a digest, verdict, diff, path or identity (invariant 6).
+   - Agent and reviewer credentials, routes and database roles stay separate, and the review page keeps its CSRF, cookie, host and script protections (invariant 7).
+   - Code from the checkout runs only in the checker runner, which holds no credential and reaches only the gateway (invariant 8).
+   - Rego reads only `input` and bundle data, within the capabilities file (invariant 9).
+   - Replay opens no database or gateway connection (invariant 10).
+   - Logs and exports are written from committed rows through allowlisted fields, with no patch text, test output, receipt contents or credentials (invariant 11).
+   - Credentials appear in configuration only as hashes (invariant 12).
 
 ---
 
@@ -103,4 +127,13 @@ Before requesting review or merging a PR, verify:
 - `v1.0.0-rc.1`: Feature-complete release candidate for final testing and sign-off.
 - `v1.0.0`: General Availability release with the backwards-compatibility guarantees below.
 
-<!-- scaffold:write documents.md#contributing-compatibility -->
+From `v1.0.0`, within each major version:
+
+- **MCP tools:** `read_receipt`, `check_patch` and `publish_preview` keep their names, their parameters and the meaning of their answers, which follow the `parcel-desk` message versions the release pins.
+- **Configuration:** the settings in the install guide keep their names and meaning.
+- **Stored data:** every release upgrades a database from any earlier release of the same major version, and pending reviews and approvals survive the upgrade.
+- **Policy input:** a policy written against the release's policy input version keeps evaluating the same way; a new input version is added beside it, never in its place.
+- **Outputs:** the decision log, the preview listing and the governance case export keep their fields, and the shared messages change only by a new version marker in `parcel-desk`.
+- **Commands:** the replay and export commands keep their options and report formats.
+
+A change that breaks any of these waits for the next major version and is marked with `!` in its pull request title.

@@ -14,3 +14,25 @@ Thumbs.db
 
 # Scratch
 tmp/
+
+# Python: virtual environments, bytecode, build output and test caches
+.venv/
+__pycache__/
+*.py[cod]
+/build/
+/dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+test-results/
+
+# Built policy bundles (built from policy/, never committed)
+*.tar.gz
+
+# Keys and certificates the stack may produce (for example bundle signing keys)
+*.pem
+*.key
