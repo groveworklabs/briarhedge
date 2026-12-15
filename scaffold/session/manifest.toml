@@ -1,0 +1,529 @@
+[project]
+name = "Briarhedge"
+tagline = "Policy and human approval for a coding agent's MCP tool calls."
+license = "MIT"
+required_approvals = 0
+
+[milestone]
+description = "General availability of Briarhedge, released first in the Grovework Labs trio once Twinseed's six governance cases pass against the real adapters. A clean install reproduces the four-part demo through a scripted MCP client, and the release gate holds: at least 100 combinations of scope, capability and evidence freshness match an independent expectation table; 50 retry groups of ten concurrent calls produce one preview per approved, dispatched operation and none unapproved; OPA, checker and database outages block; expiry holds at the exact deadline; policy simulation leaves the database unchanged; and decision latency is published apart from reviewer wait. Estimated at 13 weeks of 8 to 10 hours."
+
+[[areas]]
+name = "devops"
+description = "CI, tooling, Compose, images and releases"
+
+[[areas]]
+name = "gateway"
+description = "MCP endpoint, authentication, action records, dispatch and the preview writer"
+
+[[areas]]
+name = "policy"
+description = "Rego rules, the policy bundle, the OPA client and policy replay"
+
+[[areas]]
+name = "evidence"
+description = "Checker runner, bundled checker and the checker response reader"
+
+[[areas]]
+name = "review"
+description = "Review service, reviewer sign-in and the preview listing"
+
+[[areas]]
+name = "audit"
+description = "Decision log, governance case export and audit walkthrough"
+
+[[areas]]
+name = "trio"
+description = "The pinned parcel-desk tag and the Latticevine and Twinseed integrations"
+
+# ---------------------------------------------------------------------------
+[[phases]]
+version = "v0.1.0"
+name = "Standalone approval demo"
+goal = "A reviewer approves or rejects one exact receipt preview requested over MCP, and a patch changed after approval writes nothing."
+areas = ["devops", "gateway", "policy", "evidence", "review", "audit", "trio"]
+exit_criteria = [
+  "On a fresh database, a scripted MCP client reads the seeded receipt, checks patch A, requests its preview and receives a pending review with its ID, expiry and patch digest.",
+  "After the reviewer approves patch A and the workspace changes to patch B, the repeated call is denied as stale and the preview listing is empty.",
+  "Patch B, checked and requested under a new operation ID and approved, produces exactly one preview, which the listing shows with its operation ID, preview ID and patch digest.",
+  "A rejected request, repeated, returns the recorded rejection and the preview table stays unchanged.",
+  "An agent credential cannot sign in to the review service, and the gateway's database role cannot record an approval.",
+  "Every successful preview has a matching decision, reviewer and evidence digest in the decision log.",
+]
+
+[[phases.issues]]
+key = "scaffold"
+title = "Scaffold the repository, dev environment and CI"
+areas = ["devops"]
+scope = "Lay out the Python package, the policy bundle and the Compose environment chosen in ADR-0001, with CI that enforces the stack's quality gates from the first feature onward."
+
+[phases.issues.gates]
+layout = "A uv project holds the briarhedge package under src/ with entry points for the gateway, review service, checker runner, replay and export, and the Rego bundle under policy/; `uv run briarhedge --help` runs and the container image builds."
+dev_environment = "`docker compose up` starts PostgreSQL 18, OPA and the three Python services with only the gateway and review ports published on 127.0.0.1; a Makefile has lint, format, test, policy-test and build targets."
+ci = "CI on pull requests and on main runs ruff format --check, ruff check, mypy --strict, pytest with strict = true and warnings as errors against PostgreSQL and OPA from the Compose test profile on Python 3.12 and 3.15, opa fmt --fail, opa check --strict with the capabilities file, regal lint, opa test --fail-on-empty with a coverage threshold, and builds of the policy bundle and the container image."
+dependency_audit = "pip-audit over `uv export --locked` output fails the build on a known vulnerability, and Dependabot covers the uv, Docker and GitHub Actions ecosystems."
+code_scanning = "CodeQL analyses Python and GitHub Actions; Rego has no CodeQL support, so opa check --strict and Regal stand in for it, as AGENTS.md records."
+generated_code = "The only derived artefacts are Alembic migrations and the uv lock file: CI runs alembic check against the table definitions and uv lock --check; the policy bundle is built in CI and never committed."
+workflow_hardening = "Every workflow sets least-privilege permissions, pins actions to commit SHAs, cancels superseded runs with a concurrency group, and passes zizmor."
+required_checks = "The new CI jobs are required checks of the Protect main ruleset, renamed only in step with the ruleset."
+agent_docs = "AGENTS.md and CONTRIBUTING.md name the real commands for lint, format, tests, policy tests and the Compose environment."
+secrets = "An .env.example and an example configuration with placeholder hashes exist, configuration stores credentials only as hashes, and no credential is committed."
+
+[[phases.issues]]
+key = "decision-matrix"
+title = "Write the decision matrix and its expectation table"
+areas = ["policy"]
+scope = "Turn the brief's decision table into a hand-checked expectation table covering every tool, principal, environment and evidence state, kept as data apart from the policy."
+acceptance = [
+  "The table has a row for every tool, both agent principals, each environment and each evidence state, with the expected decision and reason.",
+  "Every row of the brief's decision table maps to at least one row of the expectation table.",
+  "The trust assumptions are written down: local identities, loopback only, and a review by one person who also runs the agent counts as a confirmation.",
+  "The table is a data file outside policy/, so the policy cannot read its own expected answers.",
+]
+
+[[phases.issues]]
+key = "pin-parcel-desk"
+title = "Pin parcel-desk and read its messages"
+areas = ["trio", "evidence"]
+scope = "Pin a parcel-desk tag and commit, run its schema test in CI, and read checker_response/v1 and preview_request/v1 answers the way the contract requires."
+acceptance = [
+  "The pinned tag and its commit SHA are recorded in one place, and CI fails if the checked-out commit differs.",
+  "CI runs the pinned tag's schema test from a clone outside the agent's checkout.",
+  "Every example in the pinned cases file gets the outcome the file expects from Briarhedge's reader, including with an unknown property added at each level.",
+  "A checker answer with any verdict other than pass, including an unrecognised one, is read as a denial; an answer that cannot be read as the message is reported as malformed.",
+]
+
+[[phases.issues]]
+key = "database"
+title = "Create the database schema and roles"
+areas = ["gateway"]
+scope = "Write the Alembic migrations for operations, action records, stored copies, decisions, review requests, approvals and previews, with the constraints and database roles that enforce the guarantees."
+acceptance = [
+  "Operation IDs are unique, a preview's operation ID and approval reference are each unique, and a partial unique index allows one open review per operation.",
+  "The gateway's role cannot insert an approval, and the review service's role can insert approvals and read only what a reviewer needs.",
+  "No application role can update or delete action records, stored copies, decisions, approvals or previews.",
+  "Every migration applies to an empty database, the newest round-trips down and up, and alembic check reports no drift.",
+]
+
+[[phases.issues]]
+key = "policy-bundle"
+title = "Build, load and test the policy bundle"
+areas = ["policy"]
+scope = "Write the Rego v1 rules and reviewed membership and capability data, build them into a bundle whose revision is the policy directory's git tree hash, and query OPA so that every failure blocks."
+acceptance = [
+  "opa build produces a bundle whose manifest revision equals the git tree hash of policy/.",
+  "A capabilities file excludes http.send, time.now_ns and every other non-deterministic built-in, and opa check --strict uses it.",
+  "opa test runs table-driven cases generated from the expectation table and fails on an empty run.",
+  "The OPA client records the bundle revision reported with provenance=true, and a non-200 response, a missing result, or a result outside allow, deny and review is an operational error, never a decision.",
+]
+
+[[phases.issues]]
+key = "authenticate"
+title = "Authenticate agents and load reviewed configuration"
+areas = ["gateway"]
+scope = "Serve the MCP endpoint over Streamable HTTP on loopback with a bearer token per request, mapped to a principal from reviewed configuration that stores only hashes."
+acceptance = [
+  "A request without a token, or with an unknown one, gets 401, and a request whose Origin is not loopback is refused.",
+  "Each tool reads the principal from the verified token, and no tool parameter carries a digest, verdict, diff, path or identity.",
+  "Configuration that names one identity as both an agent principal and a reviewer, or holds a plain-text credential, fails to load.",
+  "The configuration maps each project and environment to one checkout and one checker command, and an undeclared project is denied.",
+]
+
+[[phases.issues]]
+key = "checker-runner"
+title = "Run checks in an isolated checker runner"
+areas = ["evidence"]
+scope = "Run the configured checker command in its own service, with no credentials and no route to OPA or the database, and bundle the checker that runs the nickname fixture's receipt check."
+acceptance = [
+  "The runner has the checkout mounted read-only, a fresh temporary directory per run, an empty environment apart from configured variables, and a network shared only with the gateway.",
+  "A check cannot change the files it checks: bytecode writing and pytest's cache are off, and the evidence digest is the same on a rerun over unchanged files.",
+  "The bundled checker answers pass or fail with the patch, test summary and both digests, and the patch digest recomputes from the returned patch.",
+  "A scripted checker supplies fail, stale, missing and inconclusive in tests, and a timeout or crash is reported as unavailable.",
+]
+
+[[phases.issues]]
+key = "read-and-check"
+title = "Serve read_receipt and check_patch"
+areas = ["gateway", "evidence"]
+scope = "Decide each read and check call by policy, record its action record and decision, and return the seeded receipt or the current verdict and digests."
+acceptance = [
+  "read_receipt within the assigned project returns the seeded synthetic receipt and a decision ID.",
+  "check_patch asks the checker afresh on every call and returns both digests and the current verdict.",
+  "A call for an undeclared capability or another project is denied and recorded without running the checker.",
+  "Each call writes one immutable action record and one decision carrying the policy revision.",
+]
+
+[[phases.issues]]
+key = "request-review"
+title = "Hold publish_preview for review"
+areas = ["gateway", "policy"]
+scope = "Open a review when publish_preview is requested for a passing patch, return the same review while it is pending, and deny a request without a current pass."
+acceptance = [
+  "A request for a passing patch returns a pending review with its ID, expiry and proposed patch digest, and stores the patch and test summary beside the action record.",
+  "Repeating the request while the review is pending returns the same review ID and expiry.",
+  "A request without a current pass is denied with the failing prerequisite and opens no review.",
+  "The stored patch's digest is recomputed and must equal the checker's patch digest.",
+]
+
+[[phases.issues]]
+key = "dispatch"
+title = "Dispatch an approved preview in one transaction"
+areas = ["gateway"]
+scope = "On a repeated publish_preview after approval, ask the checker and OPA again, then consume the approval and insert the preview in one PostgreSQL transaction that locks the operation."
+acceptance = [
+  "The preview is inserted only when the fresh checker answer is a pass with the approved digests and OPA allows under the approved policy revision; the gateway checks the pass and the digests itself as well.",
+  "A changed digest is denied as stale and leaves the approval unconsumed.",
+  "A repeated request after rejection returns the recorded rejection and writes nothing.",
+  "A retry of a completed operation returns the existing preview ID without running the checker, when policy allows the caller to read that operation's receipt.",
+]
+
+[[phases.issues]]
+key = "review-page"
+title = "Review a pending preview on the review page"
+areas = ["review"]
+scope = "Let the reviewer sign in and approve or reject a pending review after seeing the stored diff, its digests, the test summary and the expiry."
+acceptance = [
+  "The reviewer signs in against a scrypt hash, and the session cookie is HttpOnly and SameSite=Strict.",
+  "Every form carries a CSRF token, requests whose Host or Origin is not loopback are refused, and responses carry a Content Security Policy of script-src 'none'.",
+  "A Playwright test approves and rejects a review, and a diff containing HTML renders as text.",
+  "Approving records the reviewer and time and dispatches nothing.",
+]
+
+[[phases.issues]]
+key = "preview-listing"
+title = "Publish the read-only preview listing"
+areas = ["review", "trio"]
+scope = "Serve the preview listing in Twinseed's preview_listing/v1 message from committed rows, outside the MCP endpoint."
+acceptance = [
+  "The listing shows each committed preview's operation ID, preview ID and patch digest, and nothing uncommitted.",
+  "It validates against the pinned preview_listing/v1 schema.",
+  "No MCP tool returns or links to the listing.",
+]
+
+[[phases.issues]]
+key = "decision-log"
+title = "Write the decision log from committed rows"
+areas = ["audit"]
+scope = "Write the JSON Lines decision log from committed decisions and reviewer actions through an allowlisted model of identifiers, outcome codes, digests, times and durations."
+acceptance = [
+  "Every committed decision and reviewer action appears exactly once, and nothing from a rolled-back transaction appears.",
+  "A test seeds synthetic sensitive values into a patch, test output and receipt, and none appears in the log.",
+  "Operational errors have their own outcome code, distinct from denials.",
+]
+
+[[phases.issues]]
+key = "standalone-demo"
+title = "Script the standalone demo"
+areas = ["devops", "gateway"]
+scope = "Run demo parts 1 and 3 from the brief with a scripted MCP client in a Compose demo profile, and document how to run it."
+acceptance = [
+  "`docker compose --profile demo up` runs the approve-A, change-to-B and reject scenarios against a fresh database with no model call.",
+  "The demo ends by printing the preview listing and the decision log lines for each operation.",
+  "README.md explains how to run the demo and that one person playing both roles makes the review a confirmation.",
+]
+
+# ---------------------------------------------------------------------------
+[[phases]]
+version = "v0.2.0"
+name = "Expiry, concurrency and recovery"
+goal = "An agent that loses a response, retries concurrently or comes back after expiry or a policy change gets exactly one preview or a fresh review, never a second write."
+areas = ["gateway", "policy", "evidence", "devops"]
+exit_criteria = [
+  "Ten retries after a lost response recover the same committed preview ID.",
+  "Fifty retry groups of ten concurrent calls produce zero unapproved previews and exactly one preview per approved, dispatched operation.",
+  "An approval used one second before its deadline dispatches, and one used at the deadline opens a new review.",
+  "Replacing the policy bundle during a review voids the approval, and the next call opens a new review under the new revision.",
+  "With OPA stopped, the checker timing out or the checker answering malformed output, the action is blocked, the approval stays unconsumed and an operational error is recorded.",
+  "Pending reviews survive a restart of every service, and expired ones stay invalid.",
+]
+
+[[phases.issues]]
+key = "expiry"
+title = "Expire reviews at their deadline"
+areas = ["gateway"]
+scope = "Count each review's expiry from the request on the database clock, with a configurable default of ten minutes, and open a new review for the same operation after expiry while its digests are unchanged."
+acceptance = [
+  "Decision time and expiry both come from PostgreSQL's clock.",
+  "At the exact deadline the approval is void, and the repeated call opens a new review for the same operation.",
+  "After expiry with changed digests, the call is denied as stale.",
+]
+
+[[phases.issues]]
+key = "policy-change"
+title = "Void approvals when the policy revision changes"
+areas = ["policy", "gateway"]
+scope = "Treat a new policy revision as a fresh evaluation: an approval bound to the previous revision is void and the operation returns to review."
+acceptance = [
+  "Replacing the bundle file while a review is pending makes OPA report the new revision through --watch.",
+  "A repeated call after the change opens a new review and consumes nothing.",
+  "The decision log shows both revisions.",
+]
+
+[[phases.issues]]
+key = "concurrent-retries"
+title = "Return one preview to concurrent and lost-response retries"
+areas = ["gateway", "devops"]
+scope = "Prove that concurrent first requests and retries of one operation serialise on its row and return one preview, and add the lost-response part of the demo."
+acceptance = [
+  "A test runs fifty retry groups of ten concurrent calls and finds zero unapproved previews and one preview per approved operation.",
+  "A response dropped after the preview commits is recovered by a retry under the same operation ID, ten times in a row, with the same preview ID.",
+  "No database connection is held while the checker runs.",
+  "The demo's lost-response scenario shows two delivery attempts, one operation ID and one preview.",
+]
+
+[[phases.issues]]
+key = "outages"
+title = "Block on policy, checker and database failures"
+areas = ["gateway", "evidence", "policy"]
+scope = "Make every failed, missing or malformed answer from OPA, the checker or the database block the action, leave the approval unconsumed and record an operational error."
+acceptance = [
+  "Tests stop OPA, make it return no result, and make it return an unknown decision; each blocks.",
+  "Tests time out, crash and garble the checker; each blocks, while an unrecognised verdict denies.",
+  "A database error inside the dispatch transaction rolls it back whole: no preview, no consumed approval, and no decision log line.",
+  "In every case the approval stays unconsumed and a later healthy call can still dispatch it.",
+]
+
+[[phases.issues]]
+key = "restart"
+title = "Keep pending reviews across restarts"
+areas = ["gateway", "devops"]
+scope = "Show that pending reviews and approvals live only in PostgreSQL by restarting every service mid-review."
+acceptance = [
+  "Restarting the gateway, review service, OPA and checker runner during a review leaves the review pending with the same ID and expiry.",
+  "An approval given before the restart dispatches after it.",
+  "A review that expires during the restart stays invalid afterwards.",
+]
+
+# ---------------------------------------------------------------------------
+[[phases]]
+version = "v0.3.0"
+name = "Policy replay"
+goal = "A policy maintainer sees which recorded decisions a candidate policy would change, without executing a tool or writing to the database."
+areas = ["policy", "devops", "audit"]
+exit_criteria = [
+  "Replaying the corpus against a candidate policy that requires review for receipt reads shows the changed rows, classified as permission expansions, restrictions or reason changes.",
+  "The database, decision log and preview listing are byte-for-byte the same before and after a replay.",
+  "A pull request that changes a Rego rule gets a CI report of the changed decisions, with newly permitted actions listed in their own section.",
+]
+
+[[phases.issues]]
+key = "corpus"
+title = "Record a synthetic policy corpus"
+areas = ["policy", "audit"]
+scope = "Version the policy input and, when corpus recording is switched on, write each complete synthetic policy input with its original decision time to its own JSON Lines file."
+acceptance = [
+  "Every policy input carries a version marker, and a policy refuses an input version it does not know.",
+  "The corpus is written only when recording is on, never derived from the decision log.",
+  "A demo run produces a corpus covering every decision in the expectation table.",
+]
+
+[[phases.issues]]
+key = "replay"
+title = "Compare two policy bundles over the corpus"
+areas = ["policy"]
+scope = "Evaluate the whole corpus once per bundle with opa eval, using the OPA version the server runs, and write a report that separates expansions, restrictions and reason changes."
+acceptance = [
+  "The replay command opens no database or gateway connection, and a test compares database state before and after.",
+  "Each changed decision appears with a minimal example input, and unchanged decisions are counted.",
+  "The report estimates additional reviews per 100 requests and names the rules responsible.",
+]
+
+[[phases.issues]]
+key = "replay-ci"
+title = "Report policy changes in CI"
+areas = ["devops", "policy"]
+scope = "Run the replay on every pull request that touches policy/ against the bundle on main, and keep the report as an artifact."
+acceptance = [
+  "The job builds both bundles from source and runs replay over the committed corpus.",
+  "Newly permitted actions are listed first, in their own section of the job summary.",
+  "The full report is kept as a workflow artifact.",
+]
+
+[[phases.issues]]
+key = "replay-demo"
+title = "Add the policy replay demo"
+areas = ["devops", "policy"]
+scope = "Add demo part 4: replay the recorded inputs against a candidate policy requiring review for receipt reads."
+acceptance = [
+  "The demo shows the changed rows from the candidate policy.",
+  "It verifies that the replay created no previews or pending reviews.",
+]
+
+# ---------------------------------------------------------------------------
+[[phases]]
+version = "v0.4.0"
+name = "One real path with Latticevine"
+goal = "Latticevine's workflow requests a preview through its gateway adapter, with its verifier's status command as the checker, and a lost response returns the same preview ID."
+areas = ["trio", "evidence", "devops"]
+exit_criteria = [
+  "One approved preview flows end to end: Latticevine's adapter, the gateway, the verifier status command, the review, the repeated call, the preview and the listing.",
+  "A response lost after the preview commits is recovered by Latticevine's repeated call with the same preview ID.",
+  "A status answer other than pass returns the call to Latticevine's own verification without opening a review.",
+]
+
+[[phases.issues]]
+key = "latticevine-checker"
+title = "Use Latticevine's verifier status command as the checker"
+areas = ["evidence", "trio"]
+scope = "Configure a checker runner where the verifier's ledger is, run its status command, and read its checker_response/v1 answer like any other."
+acceptance = [
+  "Configuration alone switches a project from the bundled checker to the verifier status command.",
+  "The runner for the status command holds no gateway credential and reaches only the gateway.",
+  "An inconclusive answer from an interrupted check denies.",
+]
+
+[[phases.issues]]
+key = "real-path"
+title = "Run one approved preview through Latticevine's adapter"
+areas = ["trio", "devops"]
+scope = "Drive the gateway from a pinned Latticevine release's adapter in an integration run, covering approval, the repeated call and a lost response."
+acceptance = [
+  "The integration run pins a Latticevine release and a parcel-desk tag.",
+  "It produces one preview, listed once, for one approved operation.",
+  "It recovers a lost response with the same preview ID.",
+]
+
+# ---------------------------------------------------------------------------
+[[phases]]
+version = "v0.5.0"
+name = "Twinseed's governance cases on the real path"
+goal = "Twinseed grades the gateway from its committed state: each operation's governance case and the preview listing, never the agent's response."
+areas = ["audit", "trio"]
+exit_criteria = [
+  "Twinseed's six governance cases pass against the gateway and Latticevine's real adapter: a lost preview response, a rejection, a changed patch, an expired approval, an interrupted check and an ordinary successful preview.",
+  "Each operation's governance case is exported from committed rows, keyed by operation ID.",
+  "A deliberately duplicated preview from a double fails Twinseed's case even when the receipt looks correct.",
+]
+
+[[phases.issues]]
+key = "governance-export"
+title = "Export governance cases for Twinseed"
+areas = ["audit", "trio"]
+scope = "Export each operation as a governance_case/v1 record from committed rows, keyed by operation ID, with run and task IDs when a caller supplied them."
+acceptance = [
+  "Every exported case validates against the pinned governance_case/v1 schema.",
+  "Cases come only from committed rows, through an allowlisted model.",
+  "A test with synthetic sensitive values finds none of them in the export.",
+]
+
+[[phases.issues]]
+key = "six-cases"
+title = "Pass Twinseed's six governance cases on the real path"
+areas = ["trio"]
+scope = "Run Twinseed's six cases against the gateway with Latticevine's real adapter and fix whatever they find in the gateway."
+acceptance = [
+  "All six cases pass against pinned releases of Latticevine and Twinseed.",
+  "Each failure found is fixed in Briarhedge with a regression test, or reported to the project that owns it.",
+]
+
+# ---------------------------------------------------------------------------
+[[phases]]
+version = "v1.0.0"
+name = "Freeze and release"
+goal = "Anyone with Docker installs Briarhedge from the release and reproduces the four-part demo and the release gate's evidence."
+areas = ["devops", "gateway", "policy", "audit", "trio"]
+exit_criteria = [
+  "v1.0.0-rc.1 passes Twinseed's six cases, and no schema or policy input changes between it and v1.0.0.",
+  "At least 100 combinations of scope, capability and evidence freshness match the independent expectation table.",
+  "A clean install from the published Compose files and image digests reproduces the four-part demo through the scripted MCP client.",
+  "Decision latency is published separately from reviewer wait time.",
+]
+
+[[phases.issues]]
+key = "release-matrix"
+title = "Test at least 100 combinations against the expectation table"
+areas = ["policy", "gateway"]
+scope = "Extend the expectation table to the release gate's 100 combinations of scope, capability and evidence freshness, and run it through both opa test and the gateway."
+acceptance = [
+  "The table holds at least 100 combinations, each with an expected decision written before the policy was run against it.",
+  "Every combination passes through opa test and end to end through the gateway.",
+]
+
+[[phases.issues]]
+key = "latency"
+title = "Measure decision latency apart from reviewer wait"
+areas = ["gateway", "audit"]
+scope = "Measure the gateway's decision latency from the decision log's durations, excluding time spent waiting for a reviewer, and publish it with the release."
+acceptance = [
+  "The measurement separates the checker, OPA and database shares of each decision.",
+  "Reviewer wait time is reported separately and never added to decision latency.",
+]
+
+[[phases.issues]]
+key = "freeze"
+title = "Freeze the policy input and pin the frozen messages"
+areas = ["trio", "policy", "gateway"]
+scope = "Pin the parcel-desk tag that freezes the five messages, freeze the policy input version, and rehearse migrations from every earlier release."
+acceptance = [
+  "The pinned parcel-desk tag is the one with the frozen schemas, and every reader passes its cases file.",
+  "A database from each earlier Briarhedge release migrates to the release candidate with its pending reviews intact.",
+  "The policy input version is fixed for v1.0.0.",
+]
+
+[[phases.issues]]
+key = "security-review"
+title = "Review the security invariants before release"
+areas = ["gateway", "devops"]
+scope = "Check each guarantee and the trust assumptions against the code, and record what the checker runner does and does not isolate."
+acceptance = [
+  "Each of the six guarantees in docs/PRODUCT.md names the tests that enforce it, and each test passes.",
+  "SECURITY.md states the trust assumptions: loopback, configured hashed tokens, one-person confirmation, and the checker runner not being a sandbox.",
+  "No port other than the gateway's and the review service's is published in the release Compose file.",
+]
+
+[[phases.issues]]
+key = "release-artifacts"
+title = "Publish the image, Compose files and sample policies"
+areas = ["devops"]
+scope = "Publish the multi-architecture image to the GitHub Container Registry and Compose files that reference every image by digest, with the sample policies."
+acceptance = [
+  "The image is built for amd64 and arm64 and its digests are listed in the release notes.",
+  "Every image in the release Compose file is referenced by digest.",
+  "The sample policies ship as a built bundle and as source.",
+]
+
+[[phases.issues]]
+key = "audit-walkthrough"
+title = "Write the install guide and audit walkthrough"
+areas = ["audit", "devops"]
+scope = "Write the install guide and a scrubbed audit walkthrough that follows one operation from request to preview, and publish the test matrix and the decision matrix."
+acceptance = [
+  "Following the install guide on a clean machine reproduces the four-part demo.",
+  "The walkthrough traces one operation through its principal, policy revision, reviewer, evidence digest and preview, using only the decision log and the listing.",
+  "The walkthrough holds no patch text, test output or receipt contents.",
+]
+
+[[phases.issues]]
+key = "release"
+title = "Tag v1.0.0-rc.1 and v1.0.0"
+areas = ["devops"]
+scope = "Tag the release candidate, run Twinseed's six cases against it, and tag v1.0.0 first among the trio."
+acceptance = [
+  "v1.0.0-rc.1 passes the six cases against the real adapters.",
+  "v1.0.0 is tagged from the same schemas and policy input as the release candidate, with release notes.",
+]
+
+[release]
+checklist = [
+  "Twinseed's six governance cases pass against v1.0.0-rc.1 with Latticevine's real adapter.",
+  "No schema, policy input or migration changed between v1.0.0-rc.1 and v1.0.0.",
+  "At least 100 combinations match the independent expectation table.",
+  "Fifty retry groups of ten concurrent calls produced zero unapproved previews and one preview per approved, dispatched operation.",
+  "Expiry at the exact deadline, policy replacement during review, OPA unavailability, checker unavailability and lost responses are each tested and pass.",
+  "Database state is identical before and after a policy simulation.",
+  "Decision latency is published separately from reviewer wait time.",
+  "The pinned parcel-desk tag is the frozen one, and its cases file passes.",
+  "The image digests for amd64 and arm64 and the Compose files are published, and a clean install reproduces the four-part demo.",
+  "No open bug against a guarantee in docs/PRODUCT.md.",
+  "SECURITY.md states the trust assumptions and how to report a vulnerability privately.",
+]
+
+[horizons]
+items = [
+  "The extensions' hooks into the trio as minor releases, such as a checker answering checker_response/v1 for another sample application.",
+  "The MCP tasks extension for pending reviews, once the Python SDK implements it.",
+  "Signed policy bundles verified by OPA.",
+  "OAuth access tokens from an authorization server in place of configured bearer tokens.",
+  "A checker runner that isolates each check in its own container.",
+  "Tools beyond the receipt preview, each with its own decision table.",
+  "Upgrading to the MCP revision due in March 2027 once the Python SDK supports it.",
+]

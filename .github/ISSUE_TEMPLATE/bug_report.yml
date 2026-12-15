@@ -1,0 +1,47 @@
+name: Bug Report
+description: >-
+  Report a bug in Briarhedge
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear and concise description of what happened.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - "devops: CI, tooling, Compose, images and releases"
+        - "gateway: MCP endpoint, authentication, action records, dispatch and the preview writer"
+        - "policy: Rego rules, the policy bundle, the OPA client and policy replay"
+        - "evidence: Checker runner, bundled checker and the checker response reader"
+        - "review: Review service, reviewer sign-in and the preview listing"
+        - "audit: Decision log, governance case export and audit walkthrough"
+        - "trio: The pinned parcel-desk tag and the Latticevine and Twinseed integrations"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Version or commit, and anything about your environment that may matter.
