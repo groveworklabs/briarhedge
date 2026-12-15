@@ -53,7 +53,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 ## 3. Stack Discipline
 
 - **Generated files:** `uv.lock` is written by uv and never edited by hand. Alembic migrations may start from autogenerate but are reviewed and committed as source; `alembic check` must report no drift. The policy bundle, and the capabilities file generated from the pinned OPA, are built from `policy/` by the `Dockerfile` and never committed.
-- **Migrations:** never edit a merged migration or change its revision identifier; follow it with a new one. Every migration applies to an empty database, and its downgrade is tested.
+- **Migrations:** never edit a merged migration or change its revision identifier; follow it with a new one. Every migration applies to an empty database, and its downgrade is tested. Revisions are numbered in order (`uv run alembic revision --autogenerate --rev-id 0002 -m ...`, against a database at the previous head) and reviewed before commit. Roles and grants are written by hand in the migration that needs them; `tests/test_schema.py` lists every privilege each role holds.
 - **Concurrency:** Briarhedge's services are asyncio throughout. Never make a blocking call on the event loop; run the checker and `opa eval` as awaited subprocesses.
 - **Timeouts and resources:** every call to OPA, the checker runner and the checker command has a timeout, and a timeout blocks the action. Every database connection is released on every path, errors included, and none is held while the checker runs.
 - **Transactions:** use SQLAlchemy Core with explicit transactions; every write is a statement you can point to.
