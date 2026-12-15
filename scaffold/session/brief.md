@@ -244,3 +244,97 @@ Verbatim from the message that started this session. The starting session wrote 
 > Open, for you to settle through the playbook: the libraries behind the stack (database access, migrations, testing tools), how the policy bundle is packaged and tested, and week estimates. The brief states no license, so ask the owner; mention that `parcel-desk` and `latticevine` chose MIT.
 
 The same message says that Briarhedge's two messages, the checker response and the preview request with its answers, are recorded in `parcel-desk` under issue #9, whose draft is waiting for the owner's approval, and that this repository's documents must not define, rename or settle their fields.
+
+---
+
+## Questions and answers
+
+Asked one at a time in Stage 1. The brief, the build guide and the owner's relayed decisions answer everything else that changes the product or the stack; the remaining details are stated as assumptions in the playback.
+
+1. **License.** The brief states no license. Asked: which license should `groveworklabs/briarhedge` use? MIT was recommended, noting that `parcel-desk` and `latticevine` chose it, with Apache-2.0 as the alternative.
+
+   The owner's answer, verbatim (the option they selected):
+
+   > MIT (Recommended)
+
+## Playback
+
+Presented to the owner on 15 December 2026. Items marked **Assumption** are the agent's reading, not the owner's words.
+
+### 1. Product statement
+
+**Briarhedge** (`groveworklabs/briarhedge`) is a gateway that sits between a coding agent and the actions it may take on a project, reached over the Model Context Protocol (MCP). It offers three tools on a pinned copy of the shared Parcel Desk application: `read_receipt`, `check_patch` and `publish_preview`.
+
+- **Decisions.** For every call, Open Policy Agent evaluates versioned Rego rules and answers allow, deny or review, with a reason and the policy revision.
+- **Evidence.** The gateway asks a configured checker about the files as they are now. The agent names only a project and an operation, never a digest, verdict, diff or path.
+- **Approval.** A receipt preview waits for a separate reviewer on a FastAPI review page. The approval is bound to the exact action record, the policy revision, the reviewer and an expiry. It never dispatches anything. The caller repeats `publish_preview` under the same operation ID; that call asks the checker again, re-evaluates the policy, and only then consumes the approval and writes the preview in one PostgreSQL transaction.
+- **Policy review.** A policy maintainer replays a fixed corpus of synthetic requests against a candidate policy and sees which decisions change, without running a tool.
+
+It is for agent developers, release reviewers, policy maintainers and auditors, and in the trio for Latticevine, whose workflow calls the gateway, and Twinseed, which runs six governance cases against it and reads its export.
+
+It should exist because a broad "approved for this session" flag leaves a reviewer guessing which version will run: an approval must bind to the exact change, be checked again at execution, and leave evidence that survives a lost response. What it demonstrates is which guarantees come from policy evaluation and which need transactional application logic. **Assumption:** the documents claim no novelty over existing MCP gateways until the research has opened the nearest ones (such as `arbitus`, so far seen only in a search excerpt).
+
+### 2. What `v1.0.0` means
+
+Briarhedge is the first of the trio to release, after Twinseed's six governance cases pass against the real adapters, at which point its two messages are frozen in `parcel-desk`. Before the tag, all of the following are observed:
+
+- at least 100 combinations of scope, capability and evidence freshness match an independent expectation table;
+- 50 retry groups of ten concurrent calls produce zero unapproved previews and exactly one preview per approved, dispatched operation;
+- tests cover expiry at the exact deadline, a policy replaced during review, OPA unavailable, the checker unavailable, and lost responses;
+- the database is identical before and after a policy simulation;
+- pending decisions survive a restart, and expired decisions stay invalid;
+- decision latency is published separately from reviewer wait time;
+- the release publishes licensed source, image digests, Compose files, sample policies, the test matrix and an audit walkthrough, and a clean install reproduces the brief's four-part demo through an MCP client.
+
+### 3. Constraints
+
+**Fixed** (the brief, the build guide and the owner's relayed decisions):
+
+- **The showcased stack:** OPA with Rego for decisions, FastAPI with server-rendered HTML for the review page, the official Python MCP SDK for the agent interface, PostgreSQL for state. Python follows from these.
+- **The tools and their decisions:** the brief's decision table, row by row, including "Repeat the request after expiry": a new review for the same operation while its digests are unchanged. Every invocation is rechecked, even when tool discovery filters the list.
+- **Evidence:** reviewed configuration maps each project and environment to one checkout and one checker command. v0.1.0 bundles a checker that runs the fixture's receipt test on every call and answers only pass or fail; a scripted checker supplies the other verdicts in tests. An unrecognised verdict denies.
+- **The two messages Briarhedge decides,** the checker response and the preview request with its answers, live in `parcel-desk`. Their fields are being settled there under issue #9, not in this repository.
+- **Approval and dispatch:**
+  - bound to the canonical action record (principal, tool, normalised arguments, project, environment, operation ID, patch and evidence digests), the policy revision, the reviewer and an expiry, configurable, ten minutes in the demo, counted from the request on a server clock;
+  - the reviewer route is separate from the agent's tools;
+  - approval never dispatches, and the gateway never calls the client or resumes a workflow;
+  - before dispatch the checker is asked again, never cached, and the same digests, a current pass and the current policy decision are confirmed;
+  - a missing, malformed or unavailable policy or checker response blocks the action, leaves the approval unconsumed, and is recorded as an operational error apart from denials;
+  - the approval is consumed and the preview inserted in one PostgreSQL transaction, with a unique operation ID, digests compared on retries, and an authorised existing result returned before any second dispatch;
+  - a policy release invalidates approvals tied to the previous revision.
+- **The stored copy:** the patch and test summary the checker returned are stored beside the action record, the patch digest is recomputed over that copy, the reviewer sees it, the preview is rendered from it, and it stays out of the decision log.
+- **Outputs:** a local MCP endpoint, the review page, a JSON Lines decision log holding identifiers, outcome codes and digests only, a read-only preview listing (operation ID, preview ID and patch digest, from committed state, not an agent tool), and a policy comparison report that separates expansions of permission, tighter restrictions and changes to reason text.
+- **Simulation:** read-only; a fixed corpus of complete synthetic policy inputs in its own store; two pinned policy bundles; the original decision time as input; CI flags newly permitted actions and keeps the diff as an artifact; a small offline replay command.
+- **Identity:** two locally configured agent identities and a separate reviewer account. Membership and capabilities come from reviewed configuration, never from agent-supplied arguments. No identity provider.
+- **Parcel Desk:** Briarhedge pins a tag of `parcel-desk` and uses its application. An agent's checkout is an export of `app/` at the pinned tag, the nickname fixture's checks run from outside it, and check reports are JUnit XML in pytest's `xunit2` family.
+- **The trio:** with Latticevine, the checker command is the Rust verifier's status command; Twinseed's export links run ID, task ID, operation ID, patch digest, evidence digest, decision ID and outcome. No schema is frozen until Twinseed's six cases pass against the real adapters; release order is Briarhedge, Latticevine, Twinseed.
+- **Operations at zero cost:** Docker Compose runs OPA, PostgreSQL and the application; a scripted MCP client with no model calls; bound to loopback; disposable data and credentials. When one person operates both the agent and the reviewer account, the review is described as a confirmation, not a two-person control.
+
+**Open** (for the research and the ADR to settle):
+
+- The libraries behind the stack: database access and migrations (the brief proposes SQLAlchemy and Alembic), the testing tools (it proposes OPA's tests, pytest, Playwright and Docker Compose), and the HTML templating.
+- How the policy bundle is packaged, versioned as a "policy revision", loaded into OPA and tested.
+- The Python version, the MCP specification revision and SDK version to target, and the MCP transport.
+- How "map authenticated sessions to principals" applies if the current MCP specification no longer has protocol sessions. The rule that identity comes from authentication at the host, never from arguments, stays fixed.
+- Week estimates. The brief says 10 weeks; the build guide asks for a re-estimate when the repository is initialised. **Assumption:** weeks of 8–10 hours.
+
+### 4. Distribution, license, reviewers
+
+- A public GitHub repository, released as git tags.
+- **Assumption:** "image digests" in the brief's `v1.0.0` row means the gateway is also published as a container image, referenced by digest from the Compose files; the registry is settled in the ADR.
+- **MIT**, the owner's answer.
+- **Assumption:** the owner is the only reviewer, so the `Protect main` ruleset requires zero approvals.
+
+### 5. Non-goals
+
+- An identity provider, a universal MCP proxy or a production compliance service.
+- Governing actions outside the gateway; only the gateway can invoke the bundled preview writer.
+- Publishing to production, handling customer data, or exactly-once execution for arbitrary downstream tools.
+- Defining, renaming or settling the fields of the shared messages here; `parcel-desk` records them.
+- An agent loop or model calls; Latticevine owns the trio's one agent loop.
+
+### Further assumptions
+
+- **No hosted service.** The `briarhedge.groveworklabs.com` domain in the brief's front matter is not used by `v1.0.0`.
+- **The roadmap** follows the build guide's dependency stages, and Stage 4 lists each place it departs from the brief's milestone table.
+- **Open questions in `parcel-desk` #9** (such as renaming the verdict `unknown` to `inconclusive`, a machine-readable reason code in the gateway's answer, and which verdicts require an evidence digest) are decisions waiting on the owner there; this repository's documents refer to the messages by name.
