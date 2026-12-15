@@ -19,6 +19,14 @@ Please include:
 
 You can expect an initial acknowledgment within **48 hours** and a remediation timeline once reproduced.
 
+## Trust Assumptions
+
+Briarhedge's guarantees hold only under these assumptions:
+
+- **Local identities.** An agent is whoever presents one of the bearer tokens in reviewed configuration, and the reviewer is whoever signs in to the one configured reviewer account. There is no identity provider, and tokens do not expire or rotate; configuration holds only their hashes.
+- **Loopback only.** Every service runs on one machine, and only the gateway and the review service are reachable, on 127.0.0.1. Anyone who can run code as the operator on that machine can reach both, and can read `.env`.
+- **One person on both sides makes a confirmation.** When the person who runs the agent also holds the reviewer account, a review confirms their own request; it is not a two-person control.
+
 ## Core Security Invariants in Scope
 
 - **No effect without a fresh pass and allow:** the gateway writes a preview only after, in the same call, the checker has answered pass with the approved digests and OPA has answered allow under the approved policy revision; any failed or missing answer blocks.
@@ -31,4 +39,4 @@ You can expect an initial acknowledgment within **48 hours** and a remediation t
 - **Logs without content:** the decision log and the governance case export hold identifiers, outcome codes, digests and times; never patch text, test output, receipt contents or credentials.
 - **Credentials:** configuration holds credentials only as hashes; no credential is committed to the repository.
 - **Synthetic data:** tests, fixtures and the demo use only synthetic data and disposable credentials.
-- **Local only:** in the release Compose file, only the gateway and the review service publish ports, on 127.0.0.1. One person operating both the agent and the reviewer account makes the review a confirmation, not a two-person control.
+- **Local only:** in the release Compose file, only the gateway and the review service publish ports, on 127.0.0.1.
