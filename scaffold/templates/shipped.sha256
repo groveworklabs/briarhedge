@@ -1,5 +1,0 @@
-2a14b818309062b9f8e0de37f0b8b9bdf2d4250839230d6afcd32bcc479aae1e  .github/workflows/pr-conventions.yml
-81f49a71a930baa75a97561a2dab88cf4092a4a4fdf252e79acb6dcb64e172fe  .github/workflows/secret-scan.yml
-87dc9c183a2901817d31b0498a6c97caf9af930d1345626212bb1354e56a7fbc  .github/workflows/codeql.yml
-f04e1685ba026da0cff09380a934be3e213342e294a54b1db0c0b42b97d1b665  .github/dependabot.yml
-541233eddc76805a4277a09b3fbfff1f86068be3cc32341dab88e08eaf4e8ae1  .github/ISSUE_TEMPLATE/feature_request.yml
