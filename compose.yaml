@@ -1,0 +1,108 @@
+# Briarhedge's services (ADR-0001). Only the gateway and the review service
+# publish ports, both on 127.0.0.1. The test profile alone publishes PostgreSQL
+# and OPA, on 127.0.0.1, for the tests; the tools profile holds make's policy tools.
+name: briarhedge
+
+x-briarhedge: &briarhedge
+  build: .
+  image: briarhedge:dev
+
+x-postgres: &postgres
+  image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+  environment:
+    # Read from .env; PostgreSQL refuses to start while it is empty.
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+  healthcheck:
+    test: [CMD, pg_isready, --username, postgres]
+    interval: 2s
+    retries: 30
+
+x-opa: &opa
+  build:
+    context: .
+    target: opa-server
+  image: briarhedge-opa:dev
+
+# A service is healthy once GET /health on its own port answers.
+x-health: &health
+  interval: 2s
+  retries: 30
+
+services:
+  postgres:
+    <<: *postgres
+    volumes: [postgres:/var/lib/postgresql]
+    networks: [gateway-db, review-db]
+
+  opa:
+    <<: *opa
+    networks: [gateway-opa]
+
+  gateway:
+    <<: *briarhedge
+    command: [gateway, --host, 0.0.0.0]
+    ports: ["127.0.0.1:8400:8400"]
+    networks: [gateway, gateway-db, gateway-opa, gateway-checker]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8400/health')"]
+
+  review:
+    <<: *briarhedge
+    command: [review, --host, 0.0.0.0]
+    ports: ["127.0.0.1:8401:8401"]
+    networks: [review, review-db]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8401/health')"]
+
+  # Runs code the agent wrote, so it shares a network with the gateway only.
+  checker-runner:
+    <<: *briarhedge
+    command: [checker-runner, --host, 0.0.0.0]
+    networks: [gateway-checker]
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8402/health')"]
+
+  postgres-test:
+    <<: *postgres
+    profiles: [test]
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql]
+
+  opa-test:
+    <<: *opa
+    profiles: [test]
+    ports: ["127.0.0.1:58181:8181"]
+
+  opa-cli:
+    build:
+      context: .
+      target: opa-cli
+    image: briarhedge-opa-cli:dev
+    profiles: [tools]
+    network_mode: none
+    volumes: ["./policy:/src/policy"]
+    working_dir: /src
+
+  regal:
+    build:
+      context: .
+      target: regal
+    image: briarhedge-regal:dev
+    profiles: [tools]
+    network_mode: none
+    volumes: [".:/src:ro"]
+    working_dir: /src
+
+networks:
+  gateway: {}
+  review: {}
+  gateway-db: {internal: true}
+  review-db: {internal: true}
+  gateway-opa: {internal: true}
+  gateway-checker: {internal: true}
+
+volumes:
+  postgres: {}

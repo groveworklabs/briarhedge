@@ -1,0 +1,20 @@
+# Example Briarhedge configuration, reviewed like code. Credentials appear only
+# as hashes (AGENTS.md invariant 12). These placeholders are the hash of no
+# credential: replace every one. The sub-issue that loads this file (#7) may
+# change its shape.
+
+# The two agent identities. The gateway checks each request's bearer token
+# against these SHA-256 hashes, in hex.
+[[agents]]
+principal = "agent-a"
+token_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[[agents]]
+principal = "agent-b"
+token_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+
+# The one reviewer account, which signs in only at the review service. Its
+# password is checked with hashlib.scrypt: scrypt:<n>:<r>:<p>$<salt hex>$<hash hex>.
+[reviewer]
+name = "reviewer"
+password_scrypt = "scrypt:131072:8:1$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000"

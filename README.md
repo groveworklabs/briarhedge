@@ -2,7 +2,7 @@
 
 Policy and human approval for a coding agent's MCP tool calls.
 
-> **Status:** pre-release. There is no code yet: the first phase, `v0.1.0`, starts with the scaffold sub-issue, and none of the capabilities below is available.
+> **Status:** pre-release. The first phase, `v0.1.0`, is under way: the repository, its services and CI are scaffolded, and none of the capabilities below is available yet.
 
 ## Why Briarhedge?
 

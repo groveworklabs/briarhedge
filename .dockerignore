@@ -1,0 +1,7 @@
+# Only what the image and the policy stages copy; never local secrets or caches.
+*
+!pyproject.toml
+!uv.lock
+!src/
+!policy/
+**/__pycache__

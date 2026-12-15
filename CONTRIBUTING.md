@@ -11,7 +11,7 @@ Where GitHub offers rulesets to this repository, the `main` branch is protected 
 - **Pull Requests required:** Direct pushes to `main` are blocked; every change lands via a PR.
 - **Linear history enforced:** Merge commits are disabled; **Squash & Merge** is the default (using the PR title as the commit subject), with Rebase & Merge available when multi-commit history is intentional.
 - **Force pushes & deletions blocked:** `main` cannot be force-pushed or deleted.
-- **Required status checks:** `PR Conventions` and `Secret scan` from the first session; the scaffold sub-issue adds the project's CI checks. CodeQL runs on every pull request and reports to the Security tab; it is not a required check until the scaffold sub-issue decides.
+- **Required status checks:** `PR Conventions`, `Secret scan`, `Lint`, `Test (Python 3.12)`, `Test (Python 3.15)`, `Policy test`, `Build` and `Audit`. A CI job is renamed only in step with the ruleset. CodeQL runs on every pull request and reports to the Security tab; it is not a required check.
 - **Conversation resolution:** All PR review threads must be resolved prior to merge.
 - **Auto-delete head branches:** Merged PR branches are deleted automatically on GitHub.
 
@@ -101,7 +101,7 @@ Before requesting review or merging a PR, verify:
 
 1. Branch name and PR title pass the `PR Conventions` check.
 2. PR links its one sub-issue with `Closes #N`, or `Refs #N` if a later PR will complete it.
-3. Tests cover both happy paths and failure/edge cases, and pass.
+3. Tests cover both happy paths and failure/edge cases, and `make lint`, `make test`, `make policy-test`, `make build` and `make audit` pass (see section 7).
 
 4. **Briarhedge invariants** (when the change touches application code, policy or configuration):
    - Any failed, missing or out-of-range answer from OPA blocks the action and is recorded as an operational error, with the reported bundle revision (`AGENTS.md` invariant 1).
@@ -137,3 +137,22 @@ From `v1.0.0`, within each major version:
 - **Commands:** the replay and export commands keep their options and report formats.
 
 A change that breaks any of these waits for the next major version and is marked with `!` in its pull request title.
+
+---
+
+## 7. Development Commands
+
+The host needs [uv](https://docs.astral.sh/uv/) and Docker; Docker runs PostgreSQL, OPA and Regal. Copy `.env.example` to `.env` and set its password once.
+
+| Command | What it does |
+| :--- | :--- |
+| `make setup` | Installs the locked dependencies into `.venv`. |
+| `make lint` | Checks the lock file, ruff formatting and lint, mypy (strict), the workflows with zizmor, and the Rego with `opa fmt`, `opa check --strict` and Regal. |
+| `make format` | Rewrites Python and Rego in place. |
+| `make test` | Starts PostgreSQL and OPA from the Compose test profile on loopback, runs pytest, then `alembic upgrade head` and `alembic check`. |
+| `make policy-test` | Runs `opa test --fail-on-empty` with a coverage threshold of 100%. |
+| `make build` | Builds the policy bundle, inside the OPA image, and the Briarhedge image. |
+| `make audit` | Runs pip-audit over `uv export --locked`. |
+| `docker compose up` | Runs PostgreSQL, OPA, the checker runner, the gateway on `127.0.0.1:8400` and the review service on `127.0.0.1:8401`. |
+
+CI runs the same `make` targets on every pull request.

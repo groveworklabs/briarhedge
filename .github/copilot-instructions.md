@@ -8,4 +8,4 @@ Follow `AGENTS.md` at the repository root. It is the canonical guide for every c
 - The shared messages live in `groveworklabs/parcel-desk`; never define their fields here.
 - Branches: `<type>/<issue-number>-<short-kebab-summary>`. Pull request titles: Conventional Commits, with an area as the scope.
 - Each pull request addresses one sub-issue: `Closes #<number>` from the one that completes it, `Refs #<number>` from an earlier one.
-- Verification commands: none yet; the sub-issue "Scaffold the repository, dev environment and CI" in `v0.1.0` establishes them.
+- Verification: `make lint`, `make test`, `make policy-test`, `make build` and `make audit`, with uv and Docker; `AGENTS.md` section 3 says what each runs.
