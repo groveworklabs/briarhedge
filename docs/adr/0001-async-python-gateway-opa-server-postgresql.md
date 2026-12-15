@@ -1,6 +1,6 @@
 # ADR-0001: An async Python gateway and review service, an OPA server, and PostgreSQL
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-15
 - **Decision makers:** `edward-sf` (owner)
 
