@@ -259,7 +259,7 @@ Asked one at a time in Stage 1. The brief, the build guide and the owner's relay
 
 ## Playback
 
-Presented to the owner on 15 December 2026. Items marked **Assumption** are the agent's reading, not the owner's words.
+Presented to the owner in Stage 1 on 15 December 2026 and confirmed without changes. Items marked **Assumption** are the agent's reading, not the owner's words.
 
 ### 1. Product statement
 
@@ -338,3 +338,9 @@ Briarhedge is the first of the trio to release, after Twinseed's six governance 
 - **No hosted service.** The `briarhedge.groveworklabs.com` domain in the brief's front matter is not used by `v1.0.0`.
 - **The roadmap** follows the build guide's dependency stages, and Stage 4 lists each place it departs from the brief's milestone table.
 - **Open questions in `parcel-desk` #9** (such as renaming the verdict `unknown` to `inconclusive`, a machine-readable reason code in the gateway's answer, and which verdicts require an evidence digest) are decisions waiting on the owner there; this repository's documents refer to the messages by name.
+
+## Confirmation
+
+The owner's words, verbatim, on 15 December 2026:
+
+> Yes, confirmed
