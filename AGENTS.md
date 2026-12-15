@@ -52,13 +52,21 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 
 ## 3. Stack Discipline
 
-- **Generated files:** `uv.lock` is written by uv and never edited by hand. Alembic migrations may start from autogenerate but are reviewed and committed as source; `alembic check` must report no drift. The policy bundle is built from `policy/` and never committed.
+- **Generated files:** `uv.lock` is written by uv and never edited by hand. Alembic migrations may start from autogenerate but are reviewed and committed as source; `alembic check` must report no drift. The policy bundle, and the capabilities file generated from the pinned OPA, are built from `policy/` by the `Dockerfile` and never committed.
 - **Migrations:** never edit a merged migration or change its revision identifier; follow it with a new one. Every migration applies to an empty database, and its downgrade is tested.
 - **Concurrency:** Briarhedge's services are asyncio throughout. Never make a blocking call on the event loop; run the checker and `opa eval` as awaited subprocesses.
 - **Timeouts and resources:** every call to OPA, the checker runner and the checker command has a timeout, and a timeout blocks the action. Every database connection is released on every path, errors included, and none is held while the checker runs.
 - **Transactions:** use SQLAlchemy Core with explicit transactions; every write is a statement you can point to.
 - **MCP:** keep MCP SDK types in the one module that serves the endpoint, and pin the SDK's minor version.
-- **Verification before pushing:** there are no commands yet. The sub-issue "Scaffold the repository, dev environment and CI" in `v0.1.0` establishes them, and this section will list them then.
+- **Verification before pushing:** the host needs only uv and Docker, which runs PostgreSQL, OPA and Regal. Copy `.env.example` to `.env` and set its password once, then run all five:
+  - `make lint`: `uv lock --check`, `ruff format --check`, `ruff check`, `mypy` (strict), zizmor, `opa fmt --fail`, `opa check --strict` with the capabilities file, and `regal lint`;
+  - `make test`: pytest (strict, warnings as errors), then `alembic upgrade head` and `alembic check`, against PostgreSQL and OPA from the Compose test profile;
+  - `make policy-test`: `opa test --fail-on-empty` with a coverage threshold of 100%;
+  - `make build`: the policy bundle, inside the OPA image, and the Briarhedge image;
+  - `make audit`: pip-audit over `uv export --locked`.
+
+  `make format` rewrites Python and Rego in place. `docker compose up` runs the five services; `make test` starts the test profile's PostgreSQL and OPA on loopback itself.
+- **CodeQL** analyses the Python code and the workflows. It has no Rego support, so `opa check --strict` and Regal stand in for it on `policy/`.
 
 ## 4. Git, Branch and Pull Request Workflow
 
@@ -68,4 +76,5 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 - Each pull request addresses exactly one sub-issue. The pull request that completes it uses `Closes #<number>`; when a sub-issue needs a second pull request, the earlier one uses `Refs #<number>`.
 - A branch without an issue number is only for a small maintenance or documentation change that has no sub-issue, and its pull request closes no issue.
 - Branch names are lowercase and use a prefix from `CONTRIBUTING.md`; pull request titles follow Conventional Commits with a type from `CONTRIBUTING.md`, using an area name (`gateway`, `policy`, `evidence`, `review`, `audit`, `trio`, `devops`) as the scope. The `PR Conventions` check enforces the format.
+- The required checks of `Protect main` are `PR Conventions`, `Secret scan`, `Lint`, `Test (Python 3.12)`, `Test (Python 3.15)`, `Policy test`, `Build` and `Audit`. Rename a CI job only in step with the ruleset, or every merge blocks.
 - Never commit secrets, a real environment file or real personal data. The secret scan and push protection catch mistakes; they do not replace care.
