@@ -6,6 +6,7 @@ FROM ghcr.io/open-policy-agent/regal:0.43.0@sha256:29460f0ec1340d37f6c0c74bcbd88
 FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
 FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python
 
+
 # The capabilities file: every built-in of the pinned OPA except those OPA marks
 # non-deterministic, so a decision depends only on its input and bundle.
 FROM python AS capabilities
