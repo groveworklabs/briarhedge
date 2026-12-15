@@ -20,6 +20,8 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    # With pytest, what parcel-desk's schema test needs (docs/CONFORMANCE.md there).
+    "jsonschema>=4.26.0",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
     "pytest>=9.2.0",

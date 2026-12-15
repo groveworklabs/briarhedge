@@ -18,7 +18,7 @@ Briarhedge is five services under Docker Compose: the gateway (the MCP endpoint)
 - **OPA:** decides from `input` and bundle data only.
 - **PostgreSQL:** the only record. The decision log, the preview listing and the governance case export are written from its committed rows.
 - **Replay command:** reads a corpus file and two bundle files. It never connects to the database or the gateway.
-- **Shared messages:** `checker_response/v1`, `preview_request/v1`, `preview_listing/v1` and `governance_case/v1` live in `groveworklabs/parcel-desk`, pinned by tag. Do not define or change their fields here; propose a change in `parcel-desk`.
+- **Shared messages:** `checker_response/v1`, `preview_request/v1`, `preview_listing/v1` and `governance_case/v1` live in `groveworklabs/parcel-desk`, pinned by tag. Do not define or change their fields here; propose a change in `parcel-desk`. The pin is `PARCEL_DESK_TAG` and `PARCEL_DESK_COMMIT` in the `Makefile`; move both together, after reading that release's `CHANGELOG.md`. `src/briarhedge/messages.py` reads `checker_response/v1` and `preview_request/v1`.
 
 Ruled out by ADR-0001; each needs a new ADR:
 
@@ -60,7 +60,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 - **MCP:** keep MCP SDK types in the one module that serves the endpoint, and pin the SDK's minor version.
 - **Verification before pushing:** the host needs only uv and Docker, which runs PostgreSQL, OPA and Regal. Copy `.env.example` to `.env` and set its password once, then run all five:
   - `make lint`: `uv lock --check`, `ruff format --check`, `ruff check`, `mypy` (strict), zizmor, `opa fmt --fail`, `opa check --strict` with the capabilities file, and `regal lint`;
-  - `make test`: pytest (strict, warnings as errors), then `alembic upgrade head` and `alembic check`, against PostgreSQL and OPA from the Compose test profile;
+  - `make test`: pytest (strict, warnings as errors), `parcel-desk`'s schema test from a clone of the pinned tag in `.parcel-desk/`, then `alembic upgrade head` and `alembic check`, against PostgreSQL and OPA from the Compose test profile;
   - `make policy-test`: `opa test --fail-on-empty` with a coverage threshold of 100%;
   - `make build`: the policy bundle, inside the OPA image, and the Briarhedge image;
   - `make audit`: pip-audit over `uv export --locked`.
