@@ -1,6 +1,6 @@
 [project]
 name = "briarhedge"
-version = "0.0.0"
+version = "0.1.0"
 description = "Policy and human approval for a coding agent's MCP tool calls."
 license = "MIT"
 requires-python = ">=3.12"
