@@ -152,8 +152,11 @@ class Blocked(Exception):
 
 def database(url: str | URL) -> AsyncEngine:
     """An engine that acts as the gateway's role on every connection, whatever
-    the login, so the gateway holds only that role's privileges."""
-    return create_async_engine(url, connect_args={"options": f"-c role={ROLE}"})
+    the login, so the gateway holds only that role's privileges. Its errors
+    never show the values a statement carried, such as a patch."""
+    return create_async_engine(
+        url, hide_parameters=True, connect_args={"options": f"-c role={ROLE}"}
+    )
 
 
 async def read_receipt(

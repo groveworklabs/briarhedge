@@ -138,6 +138,10 @@ def test_only_the_decision_allow_means_a_preview_was_written(path: str) -> None:
             variant(PASS, evidence_digest="SHA256:" + "a" * 64), id="digest prefix"
         ),
         pytest.param(variant(PASS, test_summary="x" * 4097), id="long summary"),
+        # Text PostgreSQL cannot store, or that is not UTF-8.
+        pytest.param(variant(PASS, patch="diff\x00\n"), id="NUL in the patch"),
+        pytest.param(variant(PASS, test_summary="pass\x00"), id="NUL in the summary"),
+        pytest.param(variant(PASS, patch="diff \ud800\n"), id="lone surrogate"),
     ],
 )
 def test_an_unreadable_checker_answer_is_malformed(raw: str | bytes) -> None:

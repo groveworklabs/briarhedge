@@ -172,6 +172,7 @@ def configuration(
     receipt: list[str] = RENDER,
     agent_a: dict[str, str] | None = None,
     agent_b: dict[str, str] | None = None,
+    timeout: int = 300,
 ) -> Config:
     """The configuration the expectation table assumes, with a scripted checker."""
     environments = {}
@@ -182,6 +183,7 @@ def configuration(
             "checker": [sys.executable, SCRIPTED, checker],
             "receipt": receipt,
             "variables": {"PATH": os.environ["PATH"], "UV_CACHE_DIR": uv_cache},
+            "timeout": timeout,
             "runner": RUNNER,
         }
     agents = {"agent-a": {"parcel-desk": "demo"}, "agent-b": {"parcel-desk": "sandbox"}}
@@ -266,6 +268,53 @@ def runs(tmp_path: Path) -> list[str]:
     ]
 
 
+async def compose(*arguments: str) -> None:
+    """docker compose, on the test profile."""
+    command = ["docker", "compose", "--profile", "test", *arguments]
+    await anyio.run_process(command, cwd=PYPROJECT.parent)
+
+
+@asynccontextmanager
+async def stopped_opa(connections: Connections) -> AsyncIterator[None]:
+    """The test profile's OPA, stopped, then started again and answering."""
+    await compose("stop", "opa-test")
+    try:
+        yield
+    finally:
+        await compose("start", "opa-test")
+        for _ in range(150):
+            try:
+                await revision(connections)
+                break
+            except policy.PolicyError:
+                await anyio.sleep(0.2)
+        else:
+            raise AssertionError("OPA did not answer again")
+
+
+@contextmanager
+def failing_inserts(database: Connection, table: str) -> Iterator[None]:
+    """Every insert into the table fails inside its transaction, as a database
+    error would."""
+    database.execute(
+        text(
+            "CREATE FUNCTION injected_failure() RETURNS trigger LANGUAGE plpgsql"
+            " AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$"
+        )
+    )
+    database.execute(
+        text(
+            f"CREATE TRIGGER injected_failure BEFORE INSERT ON {table}"
+            " FOR EACH ROW EXECUTE FUNCTION injected_failure()"
+        )
+    )
+    try:
+        yield
+    finally:
+        database.execute(text(f"DROP TRIGGER injected_failure ON {table}"))
+        database.execute(text("DROP FUNCTION injected_failure()"))
+
+
 def replaced_bundle(original: Path, replaced: Path, revision: str) -> None:
     """A copy of a policy bundle that differs only in its revision."""
     with (
@@ -289,10 +338,6 @@ async def replaced_policy(
     """The test profile's OPA after its bundle file is replaced by one under a
     new revision, which OPA loads by watching the file; the original is copied
     back afterwards. Yields the new revision."""
-
-    async def compose(*arguments: str) -> None:
-        command = ["docker", "compose", "--profile", "test", *arguments]
-        await anyio.run_process(command, cwd=PYPROJECT.parent)
 
     async def reporting(expected: str) -> None:
         for _ in range(150):
