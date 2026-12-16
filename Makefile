@@ -18,7 +18,7 @@ OPA := docker compose run --rm --build --quiet-build opa-cli
 REGAL := docker compose run --rm --build --quiet-build regal
 AUDIT := uv run pip-audit --require-hashes --disable-pip --progress-spinner off -r /dev/stdin
 
-.PHONY: setup browsers demo reviewer-password agent-token lint format test test-services parcel-desk policy-test build audit
+.PHONY: setup browsers demo restarts reviewer-password agent-token lint format test test-services parcel-desk policy-test build audit
 
 setup:
 	uv sync --locked
@@ -76,13 +76,20 @@ build:
 audit:
 	set -o pipefail; uv export --locked --all-groups --no-emit-project | $(AUDIT)
 
-# The scripted demo on a fresh database: PostgreSQL keeps its data in memory,
-# so taking the stack down empties it. Credentials stay until `down --volumes`.
+# The scripted demo on a fresh database: the stack is taken down and
+# PostgreSQL's volume emptied first. Credentials stay until `down --volumes`.
 demo:
 	docker compose --profile demo down
+	docker compose down --volumes postgres
 	docker compose --profile demo build
 	docker compose --profile demo run --rm demo
 	docker compose --profile demo run --rm --no-deps decision-log
+
+# Pending reviews survive a restart of every service: starts the stack, then
+# restarts its services under open reviews, through the published ports.
+restarts:
+	docker compose up --build --quiet-build --detach --wait gateway review checker-runner
+	BRIARHEDGE_STACK=1 uv run pytest tests/test_restarts.py
 
 # This stack's reviewer password and agent token, read from their volume.
 reviewer-password:

@@ -5,7 +5,9 @@
 #
 # Credentials are disposable and never on the host: `credentials` makes each
 # one once, as a file in a volume of its own, and only the services that need a
-# credential mount its volume. `docker compose down --volumes` discards them.
+# credential mount its volume. PostgreSQL keeps its data in the volume
+# `postgres`, so pending reviews survive a restart of every service; `make demo`
+# empties it. `docker compose down --volumes` discards both.
 name: briarhedge
 
 x-briarhedge: &briarhedge
@@ -24,8 +26,6 @@ x-postgres: &postgres
     test: [CMD, pg_isready, --username, postgres]
     interval: 2s
     retries: 30
-  # In memory: every start of PostgreSQL is an empty database.
-  tmpfs: [/var/lib/postgresql]
 
 x-opa: &opa
   build:
@@ -58,7 +58,9 @@ services:
     <<: *postgres
     environment:
       POSTGRES_PASSWORD_FILE: /run/briarhedge/postgres/password
-    volumes: ["secrets-postgres:/run/briarhedge/postgres:ro"]
+    volumes:
+      - secrets-postgres:/run/briarhedge/postgres:ro
+      - postgres:/var/lib/postgresql
     networks: [gateway-db, review-db]
     depends_on:
       credentials: {condition: service_completed_successfully}
@@ -172,6 +174,8 @@ services:
   postgres-test:
     <<: *postgres
     profiles: [test]
+    # In memory: every start is an empty database.
+    tmpfs: [/var/lib/postgresql]
     environment:
       # Read from .env; PostgreSQL refuses to start while it is empty.
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
@@ -211,6 +215,7 @@ networks:
   gateway-checker: {internal: true}
 
 volumes:
+  postgres: {}
   config: {}
   checkouts: {}
   secrets-postgres: {}

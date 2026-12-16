@@ -46,7 +46,7 @@ It checks every outcome, fails on any other, then prints the preview listing and
 
 **One person in both roles makes a confirmation.** Here one script holds the agent's token and the reviewer's password, so a review confirms the request rather than being a second person's control. The guarantees still hold: the approval covers one exact patch, is checked again when the preview is written, and is used once.
 
-**Every run starts from an empty database:** PostgreSQL keeps its data in memory, and `make demo` takes the stack down first.
+**Every demo starts from an empty database, but the stack's data survives restarts.** PostgreSQL keeps it in a volume, so a pending review or an approval outlives a restart of any service, and `make demo` empties that volume first. `make restarts` restarts all five services under open reviews and checks that they survive, and that a review whose deadline passes meanwhile stays void.
 
 **Credentials are disposable and never on your disk.** The stack generates its database passwords, an agent token and a reviewer password on its first start, keeps each in a Docker volume that only the services needing it mount, and stores only hashes in its configuration. `docker compose down --volumes` discards them. To try it yourself, start the stack with `docker compose up` and:
 

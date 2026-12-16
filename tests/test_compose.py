@@ -89,11 +89,14 @@ def test_no_service_gets_a_password_through_its_environment() -> None:
                 assert ":" not in userinfo, (name, key)
 
 
-def test_the_stack_database_starts_empty_and_the_demo_reaches_two_doors() -> None:
+def test_the_stack_database_survives_restarts_and_the_demo_reaches_two_doors() -> None:
     services = config("--profile", "*")["services"]
 
-    assert services["postgres"]["tmpfs"] == ["/var/lib/postgresql"]
-    assert [v["source"] for v in services["postgres"]["volumes"]] == [
-        "secrets-postgres"
+    # The stack's data outlives a restart; the tests' starts empty each time.
+    assert "tmpfs" not in services["postgres"]
+    assert [(v["source"], v["target"]) for v in services["postgres"]["volumes"]] == [
+        ("secrets-postgres", "/run/briarhedge/postgres"),
+        ("postgres", "/var/lib/postgresql"),
     ]
+    assert services["postgres-test"]["tmpfs"] == ["/var/lib/postgresql"]
     assert sorted(services["demo"]["networks"]) == ["gateway", "review"]

@@ -156,8 +156,12 @@ def _utc(moment: datetime) -> str:
 
 
 def database(url: str | URL) -> AsyncEngine:
-    """An engine that acts as the review service's role on every connection."""
-    return create_async_engine(url, connect_args={"options": f"-c role={ROLE}"})
+    """An engine that acts as the review service's role on every connection, and
+    checks a pooled connection before use, so a restarted PostgreSQL costs no
+    request."""
+    return create_async_engine(
+        url, pool_pre_ping=True, connect_args={"options": f"-c role={ROLE}"}
+    )
 
 
 class Guard:
