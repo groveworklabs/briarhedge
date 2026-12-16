@@ -62,9 +62,15 @@ class Environment(_Reviewed):
     runner: Origin
 
 
+class Reviews(_Reviewed):
+    # Each review expires this long after its request, on the database's clock.
+    expiry_seconds: Annotated[int, Field(gt=0)] = 600
+
+
 class Config(_Reviewed):
     agents: dict[Name, Agent]
     reviewer: Reviewer
+    reviews: Reviews = Reviews()
     projects: dict[Name, dict[Name, Environment]]
 
     @model_validator(mode="after")

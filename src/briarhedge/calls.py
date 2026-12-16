@@ -13,6 +13,9 @@ checks OPA's answer itself, and acts:
 
 - a review opens only on a pass, and stores the checked patch and test summary
   beside its action record; a repeated call while it is pending returns it;
+- at its expiry a review, approved or not, is void: it closes, its approval
+  unused, and the call opens a new review for the same operation, on a pass
+  with the operation's digests;
 - an approved operation is dispatched only on a fresh pass for the very action
   record approved, under the approved policy revision, before the expiry
   (invariants 2 and 3): the preview that references the approval is inserted,
@@ -50,9 +53,6 @@ from briarhedge.tables import (
 )
 
 ROLE = "briarhedge_gateway"
-# shortcut: a fixed expiry, counted on the database's clock, until #17 makes it
-# configurable.
-REVIEW_TIME = timedelta(minutes=10)
 # The fields of an action record an approval binds (invariant 3).
 BOUND = [
     "principal",
@@ -150,8 +150,8 @@ class Blocked(Exception):
 
 
 class NotBuilt(Exception):
-    """shortcut: an outcome a later sub-issue acts on (expiry #17, a new policy
-    revision #18); nothing is recorded."""
+    """shortcut: an outcome a later sub-issue acts on (a new policy revision,
+    #18); nothing is recorded."""
 
 
 def database(url: str | URL) -> AsyncEngine:
@@ -241,15 +241,23 @@ async def publish_preview(
         outcome = await _guard(
             connection, outcome, record, checked, operation, review, now
         )
-        if outcome.reason in {"review-expired", "policy-revision-changed"}:
+        if outcome.reason == "policy-revision-changed":
             raise NotBuilt(f"publish_preview: {outcome.reason} not built yet")
         record_id, decision_id = await _write(connection, record, outcome)
         answer: dict[str, Any] = {}
         acted = (outcome.outcome, outcome.reason)
-        if acted == ("review", "review-required"):
+        if acted in {("review", "review-required"), ("review", "review-expired")}:
             assert checked is not None and environment is not None
+            if review is not None:
+                # It expired: it closes, its approval unused.
+                await connection.execute(
+                    update(review_requests)
+                    .where(review_requests.c.review_id == review.review_id)
+                    .values(closed_at=now)
+                )
+            expiry = timedelta(seconds=services.config.reviews.expiry_seconds)
             answer = await _open(
-                connection, record, record_id, checked, outcome, now, operation
+                connection, record, record_id, checked, outcome, now, operation, expiry
             )
         elif acted == ("review", "review-pending"):
             assert operation is not None and review is not None
@@ -367,6 +375,7 @@ async def _open(
     outcome: Outcome,
     now: datetime,
     operation: Row[Any] | None,
+    expiry: timedelta,
 ) -> dict[str, str]:
     """Open a review of this action record, storing the patch it checked; the
     operation is created with its first review."""
@@ -387,9 +396,9 @@ async def _open(
             test_summary=checked.test_summary,
         )
     )
-    # Requested at the decision's clock reading, and expiring REVIEW_TIME after
-    # it, less the part of a second dropped to give the expiry to the second.
-    expires_at = now.replace(microsecond=0) + REVIEW_TIME
+    # Requested at the decision's clock reading, and expiring `expiry` after it,
+    # less the part of a second dropped to give the expiry to the second.
+    expires_at = now.replace(microsecond=0) + expiry
     review_id = await connection.scalar(
         insert(review_requests)
         .values(

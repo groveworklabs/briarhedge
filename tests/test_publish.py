@@ -460,14 +460,14 @@ async def test_the_gateway_itself_dispatches_only_the_approved_action(
     async with fake_opa("allow", "approved", approved_revision) as allowing:
         await attempt("pass", allowing)
 
-    assert [result.is_error for result in answers] == [False, False, False, True, True]
+    assert [result.is_error for result in answers] == [False, False, False, True, False]
     assert "policy-revision-changed not built yet" in answers[3].content[0].text
-    assert "review-expired not built yet" in answers[4].content[0].text
     assert reasons(database) == [
         "review-required",
         "stale-digests",
         "verdict-fail",
         "stale-digests",
+        "review-expired",
     ]
     assert rows(database, "previews") == []
 
@@ -564,3 +564,104 @@ async def test_an_unfit_answer_blocks_a_failing_patch_and_holds_nothing(
         "permissive",
     )
     assert nothing_held(database)
+
+
+def deadline(database: Connection, review_id: str, at: str) -> None:
+    """Move a review's deadline to `at`, an SQL time on the database's clock, as
+    if it had been requested ten minutes before."""
+    database.execute(
+        text(
+            f"UPDATE review_requests SET expires_at = {at},"
+            f" requested_at = {at} - interval '10 minutes' WHERE review_id = :review"
+        ),
+        {"review": review_id},
+    )
+
+
+async def test_an_approval_used_just_before_its_deadline_dispatches(
+    connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
+) -> None:
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        review = answered(await publish(app, "agent-a"))
+        decide(database, review["review_id"])
+        deadline(
+            database, review["review_id"], "clock_timestamp() + interval '2 seconds'"
+        )
+        dispatched = answered(await publish(app, "agent-a"))
+
+    assert (dispatched["decision"], dispatched["reason"]) == (
+        "allow",
+        REASONS["approved"],
+    )
+    [preview] = rows(database, "previews")
+    [request] = rows(database, "review_requests")
+    decided = recorded(database)[-1]["decided_at"]
+    # Decided within two seconds before the deadline, on the database's clock.
+    assert timedelta(0) < request["expires_at"] - decided < timedelta(seconds=2)
+    assert dispatched["preview_id"] == str(preview["preview_id"])
+
+
+@pytest.mark.parametrize("approved", [True, False])
+async def test_at_its_deadline_a_review_is_void_and_a_new_one_opens(
+    connections: Connections,
+    database: Connection,
+    tmp_path: Path,
+    uv_cache: str,
+    approved: bool,
+) -> None:
+    config = configuration(tmp_path, uv_cache)
+    config = config.model_copy(
+        update={"reviews": config.reviews.model_copy(update={"expiry_seconds": 90})}
+    )
+    async with serving(config, connections) as app:
+        first = answered(await publish(app, "agent-a"))
+        if approved:
+            decide(database, first["review_id"])
+        deadline(database, first["review_id"], "clock_timestamp()")
+        renewed = answered(await publish(app, "agent-a"))
+
+    assert (renewed["decision"], renewed["reason"]) == (
+        "review",
+        REASONS["review-expired"],
+    )
+    assert renewed["review_id"] != first["review_id"]
+    assert renewed["patch_digest"] == first["patch_digest"]
+    old, new = sorted(
+        rows(database, "review_requests"), key=lambda r: r["requested_at"]
+    )
+    assert str(new["review_id"]) == renewed["review_id"]
+    # The expired review is closed, its approval left unused, and the new one
+    # is for the same operation, from this call's request on the database's
+    # clock, with the configured expiry.
+    assert old["closed_at"] is not None and new["closed_at"] is None
+    assert new["operation_id"] == old["operation_id"] == OPERATION
+    assert new["expires_at"] == new["requested_at"].replace(microsecond=0) + timedelta(
+        seconds=90
+    )
+    assert new["action_record_id"] == recorded(database)[-1]["action_record_id"]
+    assert len(rows(database, "stored_copies")) == 2
+    assert rows(database, "previews") == []
+    assert [row["state"] for row in rows(database, "operations")] == ["open"]
+    # The new review can be approved and dispatched.
+    decide(database, renewed["review_id"])
+    async with serving(config, connections) as app:
+        dispatched = answered(await publish(app, "agent-a"))
+    [preview] = rows(database, "previews")
+    assert dispatched["preview_id"] == str(preview["preview_id"])
+    assert reasons(database) == ["review-required", "review-expired", "approved"]
+
+
+async def test_after_its_deadline_changed_digests_are_denied_as_stale(
+    connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
+) -> None:
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        review = answered(await publish(app, "agent-a"))
+    decide(database, review["review_id"])
+    deadline(database, review["review_id"], "clock_timestamp()")
+    config = configuration(tmp_path, uv_cache, checker="other-pass")
+    async with serving(config, connections) as app:
+        denied = answered(await publish(app, "agent-a"))
+
+    assert (denied["decision"], denied["reason"]) == ("deny", REASONS["stale-digests"])
+    assert len(rows(database, "review_requests")) == 1
+    assert rows(database, "previews") == []

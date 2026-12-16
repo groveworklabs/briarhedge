@@ -240,7 +240,8 @@ def recorded(database: Connection) -> list[dict[str, Any]]:
     """Every action record with its decision; each record must have exactly one."""
     rows = database.execute(
         text(
-            "SELECT a.*, d.decision_id, d.outcome, d.reason, d.policy_revision"
+            "SELECT a.*, d.decision_id, d.outcome, d.reason, d.policy_revision,"
+            " d.decided_at"
             " FROM action_records a LEFT JOIN decisions d USING (action_record_id)"
             " ORDER BY a.recorded_at"
         )

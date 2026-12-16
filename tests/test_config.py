@@ -51,6 +51,14 @@ def test_each_project_and_environment_has_one_checkout_and_checker(
     assert config.environment("reviewer", "parcel-desk") is None
 
 
+def test_reviews_expire_after_ten_minutes_unless_configured(
+    reviewed: dict[str, Any],
+) -> None:
+    assert Config.model_validate(reviewed).reviews.expiry_seconds == 600
+    reviewed["reviews"] = {"expiry_seconds": 90}
+    assert Config.model_validate(reviewed).reviews.expiry_seconds == 90
+
+
 REFUSED: dict[str, Change] = {
     "reviewer is an agent": lambda c: c["reviewer"].update(name="agent-a"),
     "plain token": lambda c: c["agents"]["agent-a"].update(token_sha256=SECRET),
@@ -84,6 +92,7 @@ REFUSED: dict[str, Change] = {
     ),
     "no runner": lambda c: c["projects"]["parcel-desk"]["demo"].pop("runner"),
     "zero timeout": lambda c: c["projects"]["parcel-desk"]["demo"].update(timeout=0),
+    "zero expiry": lambda c: c.update(reviews={"expiry_seconds": 0}),
 }
 
 
