@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -91,6 +91,15 @@ def alembic() -> Alembic:
     return Alembic(toml_file=PYPROJECT)
 
 
+@contextmanager
+def as_role(connection: Connection, role: str) -> Iterator[None]:
+    connection.execute(text(f"SET ROLE {role}"))
+    try:
+        yield
+    finally:
+        connection.execute(text("RESET ROLE"))
+
+
 @pytest.fixture
 def database_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """A new, empty database, which BRIARHEDGE_DATABASE_URL names for Alembic."""
@@ -147,6 +156,7 @@ def configuration(
     uv_cache: str,
     checker: str = "pass",
     receipt: list[str] = RENDER,
+    agent_a: dict[str, str] | None = None,
     agent_b: dict[str, str] | None = None,
 ) -> Config:
     """The configuration the expectation table assumes, with a scripted checker."""
@@ -161,6 +171,8 @@ def configuration(
             "runner": RUNNER,
         }
     agents = {"agent-a": {"parcel-desk": "demo"}, "agent-b": {"parcel-desk": "sandbox"}}
+    if agent_a is not None:
+        agents["agent-a"] = agent_a
     if agent_b is not None:
         agents["agent-b"] = agent_b
     return Config.model_validate(

@@ -5,12 +5,19 @@ time, and touch the checker runner only when OPA allows, so a denied call never
 runs the checker. check_patch asks the checker afresh every time.
 
 publish_preview reads its operation first and runs the checker only for a new
-operation or the caller's own open one, holding no database connection while it
-runs. Then, in one transaction that locks the operation, it reads the clock,
-asks OPA with the operation, its open review and the evidence, and acts: a
-review opens only on a pass, checked here as well as in policy, and stores the
-checked patch and test summary beside its action record; a repeated call while
-the review is pending returns that review.
+operation or the caller's own open one that no reviewer has rejected, holding no
+database connection while it runs. Then, in one transaction that locks the
+operation (AGENTS.md invariant 4), it records a rejection the reviewer gave,
+reads the clock, asks OPA with the operation, its open review and the evidence,
+checks OPA's answer itself, and acts:
+
+- a review opens only on a pass, and stores the checked patch and test summary
+  beside its action record; a repeated call while it is pending returns it;
+- an approved operation is dispatched only on a fresh pass for the very action
+  record approved, under the approved policy revision, before the expiry
+  (invariants 2 and 3): the preview that references the approval is inserted,
+  consuming it, and the operation completes;
+- a completed operation returns its preview, without the checker.
 
 Every call, whatever its outcome, writes one action record and one decision, in
 one transaction; the decision carries the policy revision OPA reported. A call
@@ -24,7 +31,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-from sqlalchemy import Row, func, insert, select
+from sqlalchemy import Row, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from briarhedge import evidence, policy
@@ -35,6 +42,7 @@ from briarhedge.tables import (
     approvals,
     decisions,
     operations,
+    previews,
     review_requests,
     stored_copies,
 )
@@ -43,6 +51,17 @@ ROLE = "briarhedge_gateway"
 # shortcut: a fixed expiry, counted on the database's clock, until #17 makes it
 # configurable.
 REVIEW_TIME = timedelta(minutes=10)
+# The fields of an action record an approval binds (invariant 3).
+BOUND = [
+    "principal",
+    "tool",
+    "arguments",
+    "project",
+    "environment",
+    "operation_id",
+    "patch_digest",
+    "evidence_digest",
+]
 # Each reason code, in the words a preview_request/v1 answer gives.
 REASONS = {
     "declared": "The tool is declared for the principal's project.",
@@ -96,8 +115,8 @@ class Blocked(Exception):
 
 
 class NotBuilt(Exception):
-    """shortcut: an outcome a later sub-issue acts on (dispatch #11, expiry #17);
-    nothing is recorded."""
+    """shortcut: an outcome a later sub-issue acts on (expiry #17, a new policy
+    revision #18); nothing is recorded."""
 
 
 def database(url: str) -> AsyncEngine:
@@ -155,9 +174,13 @@ async def publish_preview(
     # checker; the lock below reads it again.
     async with services.database.connect() as connection:
         known = await _operation(connection, operation_id)
+        known_review = await _open_review(connection, operation_id)
     checked: CheckerResponse | None = None
     failure: Outcome | None = None
-    own = known is None or (known.principal == principal and known.state == "open")
+    rejected = known_review is not None and known_review.approved is False
+    own = known is None or (
+        known.principal == principal and known.state == "open" and not rejected
+    )
     if environment is not None and own:
         try:
             checked = await evidence.check(services.runners, environment[1])
@@ -171,21 +194,19 @@ async def publish_preview(
         operation = await _operation(connection, operation_id, lock=True)
         review = await _open_review(connection, operation_id)
         now = await _now(connection)
+        if review is not None and review.approved is False:
+            # The reviewer rejected it: the operation completes as rejected.
+            await _close(connection, operation_id, review.review_id, "rejected", now)
+            operation, review = await _operation(connection, operation_id), None
         outcome = failure or await _ask(
             services,
             _publish_input(principal, project, now, operation, review, checked),
             environment,
         )
-        if outcome.outcome == "review":
-            # Checked here as well as in policy: a review needs a current pass
-            # with the operation's digests.
-            if checked is None or not checked.passed:
-                outcome = Outcome(
-                    "deny", _verdict_reason(checked), outcome.policy_revision
-                )
-            elif operation is not None and _digests(checked) != _digests(operation):
-                outcome = Outcome("deny", "stale-digests", outcome.policy_revision)
-        if outcome.outcome == "allow" or outcome.reason == "review-expired":
+        outcome = await _guard(
+            connection, outcome, record, checked, operation, review, now
+        )
+        if outcome.reason in {"review-expired", "policy-revision-changed"}:
             raise NotBuilt(f"publish_preview: {outcome.reason} not built yet")
         record_id, decision_id = await _write(connection, record, outcome)
         answer: dict[str, Any] = {}
@@ -200,6 +221,32 @@ async def publish_preview(
                 "patch_digest": operation.patch_digest,
                 "review_id": str(review.review_id),
                 "expires_at": _second(review.expires_at),
+            }
+        elif outcome.reason == "approved":
+            assert checked is not None and review is not None
+            preview_id = await connection.scalar(
+                insert(previews)
+                .values(
+                    operation_id=operation_id,
+                    approval_id=review.approval_id,
+                    patch_digest=checked.patch_digest,
+                )
+                .returning(previews.c.preview_id)
+            )
+            await _close(connection, operation_id, review.review_id, "completed", now)
+            answer = {
+                "patch_digest": checked.patch_digest,
+                "preview_id": str(preview_id),
+            }
+        elif outcome.reason == "completed":
+            written = (
+                await connection.execute(
+                    select(previews).where(previews.c.operation_id == operation_id)
+                )
+            ).one()
+            answer = {
+                "patch_digest": written.patch_digest,
+                "preview_id": str(written.preview_id),
             }
     if outcome.outcome == "error":
         raise Blocked(outcome.reason, decision_id)
@@ -216,6 +263,63 @@ async def publish_preview(
             **answer,
         },
     }
+
+
+async def _guard(
+    connection: AsyncConnection,
+    outcome: Outcome,
+    record: dict[str, Any],
+    checked: CheckerResponse | None,
+    operation: Row[Any] | None,
+    review: Row[Any] | None,
+    now: datetime,
+) -> Outcome:
+    """OPA's answer, checked here as well (invariants 2 and 3). Opening a review
+    or dispatching needs a current pass with the operation's digests;
+    dispatching also needs the very action record approved, the approved policy
+    revision and a review that has not expired."""
+    revision = outcome.policy_revision
+    if outcome.outcome == "review" or outcome.reason == "approved":
+        if checked is None or not checked.passed:
+            return Outcome("deny", _verdict_reason(checked), revision)
+        if operation is not None and _digests(checked) != _digests(operation):
+            return Outcome("deny", "stale-digests", revision)
+    if outcome.reason == "approved":
+        assert review is not None
+        approved = (
+            await connection.execute(
+                select(action_records).where(
+                    action_records.c.action_record_id == review.action_record_id
+                )
+            )
+        ).one()
+        if any(approved._mapping[field] != record.get(field) for field in BOUND):
+            return Outcome("deny", "stale-digests", revision)
+        if revision != review.policy_revision:
+            return Outcome("review", "policy-revision-changed", revision)
+        if now >= review.expires_at:
+            return Outcome("review", "review-expired", revision)
+    return outcome
+
+
+async def _close(
+    connection: AsyncConnection,
+    operation_id: str,
+    review_id: UUID,
+    state: str,
+    now: datetime,
+) -> None:
+    """Complete the operation, as completed or rejected, and close its review."""
+    await connection.execute(
+        update(operations)
+        .where(operations.c.operation_id == operation_id)
+        .values(state=state)
+    )
+    await connection.execute(
+        update(review_requests)
+        .where(review_requests.c.review_id == review_id)
+        .values(closed_at=now)
+    )
 
 
 async def _open(
@@ -306,9 +410,9 @@ async def _operation(
 async def _open_review(
     connection: AsyncConnection, operation_id: str
 ) -> Row[Any] | None:
-    """The operation's open review, with its approval's decision if it has one."""
+    """The operation's open review, with its approval if it has one."""
     query = (
-        select(review_requests, approvals.c.approved)
+        select(review_requests, approvals.c.approval_id, approvals.c.approved)
         .outerjoin(approvals, approvals.c.review_id == review_requests.c.review_id)
         .where(
             review_requests.c.operation_id == operation_id,
