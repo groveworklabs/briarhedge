@@ -2,8 +2,9 @@
 
 A verdict (pass, fail, stale, missing, inconclusive, or any other word) prints
 that answer, and adds a line to the file `runs` in the checkout, so a test can
-count the runs. The other behaviours: wrong-digest, garbage, crash, hang, flood,
-environment (prints what the runner gave it) and slow (prints when it ran).
+count the runs. The other behaviours: other-pass (a pass for another patch),
+wrong-digest, garbage, crash, hang, flood, environment (prints what the runner
+gave it) and slow (prints when it ran).
 Uses the standard library only, because the runner gives it no environment.
 """
 
@@ -15,8 +16,8 @@ import sys
 import time
 
 
-def answer(verdict: str, digest_of: str | None = None) -> str:
-    patch = f"patch for {verdict}\n"
+def answer(verdict: str, digest_of: str | None = None, patch: str = "") -> str:
+    patch = patch or f"patch for {verdict}\n"
     digest = hashlib.sha256((digest_of or patch).encode()).hexdigest()
     return json.dumps(
         {
@@ -33,6 +34,8 @@ def answer(verdict: str, digest_of: str | None = None) -> str:
 def main(behaviour: str) -> None:
     if behaviour == "wrong-digest":
         print(answer("pass", digest_of="another patch"))
+    elif behaviour == "other-pass":
+        print(answer("pass", patch="another patch\n"))
     elif behaviour == "garbage":
         print("not a checker response")
     elif behaviour == "crash":
