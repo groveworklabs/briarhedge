@@ -18,6 +18,8 @@ HOSTILE = (
     "diff --git a/receipt b/receipt\n"
     '+<script>alert("agent")</script><b>bold</b><img src=x onerror=alert(1)>\n'
 )
+# A homoglyph: the "е" is Cyrillic (U+0435), so the string is not "guest".
+LOOKALIKE = 'diff --git a/roles.py b/roles.py\n+    if user.role == "gu\u0435st":\n'
 # Trojan Source: drawn as is, this line reads `if access != "user": # admin
 # only`, but the string compared is not "user".
 TROJAN = (
@@ -131,6 +133,28 @@ def test_characters_that_reorder_or_hide_text_are_marked_under_a_warning(
     assert summary.locator("mark").all_text_contents() == ["<U+200B>"]
     warning = page.locator("#hidden-characters")
     expect(warning).to_contain_text("5 characters that can reorder or hide text")
+    warning_box, diff_box = warning.bounding_box(), diff.bounding_box()
+    assert warning_box is not None and diff_box is not None
+    assert warning_box["y"] < diff_box["y"]
+
+
+def test_characters_outside_ascii_are_drawn_as_themselves_under_a_warning(
+    page: Page, served: str, database: Connection
+) -> None:
+    lookalike = pending_review(database, LOOKALIKE)
+
+    page.goto(f"{served}/")
+    page.get_by_label("Name").fill("reviewer")
+    page.get_by_label("Password").fill(REVIEWER_PASSWORD)
+    page.get_by_role("button", name="Sign in").click()
+    page.goto(f"{served}/reviews/{lookalike}")
+
+    diff = page.locator("#diff")
+    assert diff.text_content() == LOOKALIKE
+    assert diff.locator("mark").count() == 0
+    warning = page.locator("#hidden-characters")
+    expect(warning).to_contain_text("1 character outside ASCII")
+    expect(warning).not_to_contain_text("reorder or hide text")
     warning_box, diff_box = warning.bounding_box(), diff.bounding_box()
     assert warning_box is not None and diff_box is not None
     assert warning_box["y"] < diff_box["y"]

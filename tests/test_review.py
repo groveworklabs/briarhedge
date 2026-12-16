@@ -266,3 +266,12 @@ def test_every_other_character_is_shown_as_itself_and_escaped() -> None:
     escaped = "&lt;b class=&#34;x&#34;&gt;&amp;amp;"
 
     assert review.marked(text) == "".join(SHOWN) + escaped
+
+
+def test_characters_outside_ascii_drawn_as_themselves_are_counted() -> None:
+    # A Cyrillic е (U+0435) draws exactly as a Latin e.
+    assert review.non_ascii('if user.role == "gu\u0435st":') == 1
+    assert review.non_ascii("".join(SHOWN)) == 6
+    assert review.non_ascii("plain ASCII,\tand a newline\n") == 0
+    # Characters already shown as markers are counted apart.
+    assert review.non_ascii("\u202e\u200b\u00a0") == 0
