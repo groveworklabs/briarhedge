@@ -21,13 +21,19 @@ projects = { parcel-desk = "sandbox" }
 name = "reviewer"
 password_scrypt = "scrypt:131072:8:1$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000"
 
-# Each project and environment: its own checkout, and one checker command run
-# in it as an argument list, without a shell. The checker runner (#8) settles
-# the bundled checker's command; these name a placeholder.
+# Each project and environment: its own checkout, as the checker runner sees it;
+# one checker command, run there as an argument list without a shell; the
+# variables that are its whole environment, apart from what the runner fixes;
+# its timeout in seconds (300 if not given); and the runner the gateway asks.
+# These run the bundled checker on the nickname fixture's receipt check.
 [projects.parcel-desk.demo]
 checkout = "/checkouts/parcel-desk-demo"
-checker = ["briarhedge-checker"]
+checker = ["/app/bin/python", "-m", "briarhedge.checker", "--parcel-desk", "/opt/parcel-desk", "--wheels", "/opt/wheels", "show-nickname"]
+variables = { PATH = "/usr/local/bin:/usr/bin:/bin" }
+runner = "http://checker-runner:8402"
 
 [projects.parcel-desk.sandbox]
 checkout = "/checkouts/parcel-desk-sandbox"
-checker = ["briarhedge-checker"]
+checker = ["/app/bin/python", "-m", "briarhedge.checker", "--parcel-desk", "/opt/parcel-desk", "--wheels", "/opt/wheels", "show-nickname"]
+variables = { PATH = "/usr/local/bin:/usr/bin:/bin" }
+runner = "http://checker-runner:8402"

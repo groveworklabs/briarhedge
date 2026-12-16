@@ -23,6 +23,8 @@ Scrypt = Annotated[
     StringConstraints(pattern=r"^scrypt:[0-9]+:[0-9]+:[0-9]+\$[0-9a-f]+\$[0-9a-f]+$"),
 ]
 AbsolutePath = Annotated[str, StringConstraints(pattern=r"^/")]
+Variable = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")]
+Origin = Annotated[str, StringConstraints(pattern=r"^https?://[^/]+$")]
 Argument = Annotated[str, StringConstraints(min_length=1)]
 
 
@@ -44,9 +46,15 @@ class Reviewer(_Reviewed):
 
 
 class Environment(_Reviewed):
+    # As the runner sees it.
     checkout: AbsolutePath
     # An argument list, run without a shell.
     checker: Annotated[list[Argument], Field(min_length=1)]
+    # The checker's whole environment, apart from what the runner fixes.
+    variables: dict[Variable, str] = {}
+    timeout: Annotated[int, Field(gt=0)] = 300
+    # The checker runner the gateway asks, by origin.
+    runner: Origin
 
 
 class Config(_Reviewed):

@@ -39,3 +39,5 @@ test-results/
 # Keys and certificates the stack may produce (for example bundle signing keys)
 *.pem
 *.key
+# The checkouts Compose mounts into the checker runner.
+/checkouts/

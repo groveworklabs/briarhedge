@@ -1,0 +1,69 @@
+"""A scripted checker for tests: python scripted_checker.py BEHAVIOUR.
+
+A verdict (pass, fail, stale, missing, inconclusive, or any other word) prints
+that answer. The other behaviours: wrong-digest, garbage, crash, hang, flood,
+environment (prints what the runner gave it) and slow (prints when it ran).
+Uses the standard library only, because the runner gives it no environment.
+"""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+
+
+def answer(verdict: str, digest_of: str | None = None) -> str:
+    patch = f"patch for {verdict}\n"
+    digest = hashlib.sha256((digest_of or patch).encode()).hexdigest()
+    return json.dumps(
+        {
+            "message": "checker_response/v1",
+            "verdict": verdict,
+            "patch": patch,
+            "patch_digest": f"sha256:{digest}",
+            "evidence_digest": "sha256:" + "e" * 64,
+            "test_summary": f"scripted {verdict}",
+        }
+    )
+
+
+def main(behaviour: str) -> None:
+    if behaviour == "wrong-digest":
+        print(answer("pass", digest_of="another patch"))
+    elif behaviour == "garbage":
+        print("not a checker response")
+    elif behaviour == "crash":
+        print(answer("pass"))
+        sys.exit(3)
+    elif behaviour == "hang":
+        # A child that keeps standard output open outlives this process unless
+        # the runner kills the whole group. Its PID goes in the checkout.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        with open("child.pid", "w") as pid:
+            pid.write(str(child.pid))
+        time.sleep(60)
+    elif behaviour == "flood":
+        sys.stdout.write("x" * (5 * 1024 * 1024))
+    elif behaviour == "environment":
+        tmp = os.environ.get("TMPDIR", "")
+        print(
+            json.dumps(
+                {
+                    "environment": dict(os.environ),
+                    "cwd": os.getcwd(),
+                    "tmp_entries": os.listdir(tmp) if tmp else None,
+                }
+            )
+        )
+    elif behaviour == "slow":
+        start = time.monotonic()
+        time.sleep(0.5)
+        print(json.dumps({"start": start, "end": time.monotonic()}))
+    else:
+        print(answer(behaviour))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

@@ -22,6 +22,13 @@ requires = ["uv_build>=0.13.7,<0.14"]
 build-backend = "uv_build"
 
 [dependency-groups]
+# The wheels the checker runner's image holds for the bundled checker, which
+# installs offline: the pytest that parcel-desk's run_check.py pins, and the
+# tzdata its application pins. Move them with the parcel-desk pin.
+checker = [
+    "pytest==9.2.0",
+    "tzdata==2026.6",
+]
 dev = [
     # With pytest, what parcel-desk's schema test needs (docs/CONFORMANCE.md there).
     "jsonschema>=4.26.0",
