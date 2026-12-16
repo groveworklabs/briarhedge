@@ -232,7 +232,13 @@ async def publish_preview(
             # The reviewer rejected it: the operation completes as rejected.
             await _close(connection, operation_id, review.review_id, "rejected", now)
             operation, review = await _operation(connection, operation_id), None
-        outcome = failure or await _ask(
+        # A checker failure counts only while the operation is still the
+        # caller's own open one: if it completed or was rejected meanwhile, the
+        # call is answered as any retry of it is.
+        still_own = operation is None or (
+            operation.principal == principal and operation.state == "open"
+        )
+        outcome = (failure if still_own else None) or await _ask(
             services,
             _publish_input(principal, project, now, operation, review, checked),
             environment,

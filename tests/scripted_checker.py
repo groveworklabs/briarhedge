@@ -6,7 +6,8 @@ test can count the runs. The other behaviours: other-pass (a pass for another pa
 planted and planted-receipt (a pass and a receipt holding PLANTED),
 wrong-digest, garbage, nul and surrogate (a pass whose patch holds U+0000, or a
 lone surrogate), crash, hang, flood, environment (prints what the runner gave
-it) and slow (prints when it ran).
+it), slow (prints when it ran) and wait (a pass, once the file `release`
+appears in the checkout; it writes `started` there first).
 Uses the standard library only, because the runner gives it no environment.
 """
 
@@ -83,6 +84,14 @@ def main(behaviour: str) -> None:
                 }
             )
         )
+    elif behaviour == "wait":
+        checkout = os.environ["CHECKOUT"]
+        open(os.path.join(checkout, "started"), "w").close()
+        for _ in range(1000):
+            if os.path.exists(os.path.join(checkout, "release")):
+                break
+            time.sleep(0.01)
+        print(answer("pass"))
     elif behaviour == "slow":
         start = time.monotonic()
         time.sleep(0.5)
