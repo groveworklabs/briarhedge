@@ -3,6 +3,7 @@
 
 FROM openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3 AS opa
 FROM ghcr.io/open-policy-agent/regal:0.43.0@sha256:29460f0ec1340d37f6c0c74bcbd88dd232fd8382c7a2337f0684415bd4c46da1 AS regal
+FROM alpine/git:2.56.1@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1 AS git
 FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
 FROM python:3.15.2-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS python
 
@@ -18,13 +19,22 @@ RUN opa capabilities --current | python -c 'import json, sys; c = json.load(sys.
 FROM opa AS opa-cli
 COPY --from=capabilities /capabilities.json /capabilities.json
 
-FROM opa-cli AS bundle
+# The policy revision: the git tree hash of policy/, the hash that
+# `git rev-parse HEAD:policy` gives once those files are committed.
+FROM git AS revision
+WORKDIR /src
+COPY policy policy
+RUN git init --quiet && git add policy && git write-tree --prefix=policy/ > /revision
+
+FROM capabilities AS bundle
 COPY policy /policy
-RUN ["/opa", "build", "--bundle", "/policy", "--capabilities", "/capabilities.json", "--ignore", "*_test.rego", "--output", "/tmp/bundle.tar.gz"]
+COPY --from=revision /revision /revision
+RUN opa build --bundle /policy --capabilities /capabilities.json --ignore "*_test.rego" \
+      --revision "$(cat /revision)" --output /bundle.tar.gz
 
 # The OPA server loading the one built bundle. Decision logging stays off.
 FROM opa AS opa-server
-COPY --from=bundle /tmp/bundle.tar.gz /bundle.tar.gz
+COPY --from=bundle /bundle.tar.gz /bundle.tar.gz
 CMD ["run", "--server", "--addr=0.0.0.0:8181", "--skip-version-check", "--bundle", "/bundle.tar.gz"]
 
 FROM python AS build

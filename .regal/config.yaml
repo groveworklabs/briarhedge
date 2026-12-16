@@ -1,0 +1,6 @@
+rules:
+  imports:
+    unresolved-reference:
+      # The reviewed membership data is policy/briarhedge/data.json.
+      except-paths:
+        - data.briarhedge.members

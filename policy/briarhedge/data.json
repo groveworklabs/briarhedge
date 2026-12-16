@@ -1,0 +1,10 @@
+{
+  "members": {
+    "agent-a": {
+      "parcel-desk": ["read_receipt", "check_patch", "publish_preview"]
+    },
+    "agent-b": {
+      "parcel-desk": ["check_patch", "publish_preview"]
+    }
+  }
+}

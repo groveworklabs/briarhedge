@@ -57,8 +57,10 @@ parcel-desk:
 	  { echo ".parcel-desk is not at $(PARCEL_DESK_COMMIT); if the pin moved, delete it and rerun" >&2; exit 1; }
 	@test -z "$$(git -C .parcel-desk status --porcelain)" || { echo ".parcel-desk has local changes" >&2; exit 1; }
 
+# The policy's own tests, and one generated case per row of the expectation table.
 policy-test:
-	$(OPA) test --fail-on-empty --coverage --threshold 100 policy
+	uv run python expectations/opa_tests.py build/policy-tests/expectations_test.rego
+	$(OPA) test --fail-on-empty --coverage --threshold 100 policy build/policy-tests
 
 # Builds the policy bundle into the OPA image, and the Briarhedge image.
 build:

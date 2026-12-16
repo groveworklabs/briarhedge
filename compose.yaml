@@ -83,7 +83,7 @@ services:
     image: briarhedge-opa-cli:dev
     profiles: [tools]
     network_mode: none
-    volumes: ["./policy:/src/policy"]
+    volumes: ["./policy:/src/policy", "./build/policy-tests:/src/build/policy-tests:ro"]
     working_dir: /src
 
   regal:

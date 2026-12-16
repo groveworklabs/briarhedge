@@ -2,7 +2,7 @@
 
 [`decision-table.csv`](decision-table.csv) gives the decision Briarhedge must reach for each combination of principal, project, tool, operation state and evidence. Each row was written and checked by hand before any policy ran against it.
 
-It lives outside `policy/`, and the policy bundle is built from `policy/` alone, so the policy cannot read its own expected answers. The policy bundle sub-issue (#6) generates `opa test` cases from it. The release gate (#34) extends it to 100 combinations and runs every row end to end through the gateway. `tests/test_expectation_table.py` checks that the rows cover every value and agree with themselves; it never decides a row.
+It lives outside `policy/`, and the policy bundle is built from `policy/` alone, so the policy cannot read its own expected answers. `make policy-test` runs [`opa_tests.py`](opa_tests.py), which writes one `opa test` case into `build/` for every row OPA decides, then runs them with the policy's own tests. The release gate (#34) extends it to 100 combinations and runs every row end to end through the gateway. `tests/test_expectation_table.py` checks that the rows cover every value and agree with themselves; it never decides a row.
 
 The decisions rest on the trust assumptions in [`SECURITY.md`](../SECURITY.md#trust-assumptions).
 
@@ -66,7 +66,7 @@ The decisions rest on the trust assumptions in [`SECURITY.md`](../SECURITY.md#tr
 | `review-required` | review | A passing patch needs a reviewer. |
 | `review-pending` | review | The operation's review is still open. |
 | `review-expired` | review | The review or its approval expired; a new review opens while the digests are unchanged. |
-| `policy-revision-changed` | review | The approval was given under an older policy revision; a new review opens. |
+| `policy-revision-changed` | review | The approval was given under an older policy revision; a new review opens. The gateway decides it, by comparing the revision OPA reports with the approval's, because a policy cannot know its own revision. |
 | `other-project` | deny | The project is not the principal's. |
 | `undeclared-tool` | deny | The tool is not declared for the principal. |
 | `other-principal` | deny | The operation belongs to another principal. |
@@ -105,6 +105,10 @@ To check a row by hand, take these steps in order; the first that applies decide
 6. The verdict is not `pass`: deny, `verdict-<verdict>`.
 7. The digests differ from the operation's first request: deny, `stale-digests`.
 8. Otherwise, by operation state: `new` opens a review; `pending` returns it; an expired review or approval, or an approval under an older revision, opens a new review; a current approval writes the preview.
+
+## The policy input each row becomes
+
+`opa_tests.py` gives OPA the facts the gateway would: the call (`principal`, `tool`, `project`), the decision `time`, the stored `operation` (its principal, state and first digests), its open `review` (`expires_at`, and `approved`), and the checker's `evidence` (verdict and digests). `decision.rego` describes each field. The two rows of the table OPA never sees are the `error` rows and `policy-revision-changed`; #34 runs them, with every other row, through the gateway.
 
 ## The brief's decision table
 
