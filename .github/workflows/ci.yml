@@ -52,7 +52,11 @@ jobs:
           version: "0.13.7"
           python-version: ${{ matrix.python }}
       - name: Generate a disposable database password
-        run: echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+        # Masked first: values in GITHUB_ENV are printed in later steps' logs.
+        run: |
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
       - name: Install the system libraries Playwright's Chromium needs
         run: uv run playwright install-deps chromium
       - run: make test
@@ -80,7 +84,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Generate a disposable database password
-        run: echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+        # Masked first: values in GITHUB_ENV are printed in later steps' logs.
+        run: |
+          password="$(openssl rand -hex 32)"
+          echo "::add-mask::$password"
+          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
       - run: make build
       - name: Start the services and reach the two published ones
         run: |
