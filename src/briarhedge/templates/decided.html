@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>{{ "Approved" if approved else "Rejected" }}</h1>
+{% if approved %}
+<p>Your approval is recorded. The preview is written only when the agent repeats its call and the gateway checks everything again.</p>
+{% else %}
+<p>Your rejection is recorded. The operation will not be published.</p>
+{% endif %}
+<p><a href="/">Back to pending reviews</a></p>
+{% endblock %}

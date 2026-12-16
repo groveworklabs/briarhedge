@@ -56,7 +56,11 @@ services:
 
   review:
     <<: *briarhedge
-    command: [review, --host, 0.0.0.0]
+    command: [review, --host, 0.0.0.0, --config, /etc/briarhedge/briarhedge.toml]
+    volumes: ["./config/briarhedge.example.toml:/etc/briarhedge/briarhedge.toml:ro"]
+    environment:
+      # Its role has no login yet: the demo (#15) gives it one.
+      BRIARHEDGE_DATABASE_URL: postgresql+psycopg://briarhedge_review@postgres/postgres
     ports: ["127.0.0.1:8401:8401"]
     networks: [review, review-db]
     healthcheck:

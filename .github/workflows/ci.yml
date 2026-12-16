@@ -53,6 +53,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Generate a disposable database password
         run: echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+      - name: Install the system libraries Playwright's Chromium needs
+        run: uv run playwright install-deps chromium
       - run: make test
 
   policy-test:
