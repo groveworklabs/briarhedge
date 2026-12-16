@@ -22,7 +22,9 @@ checks OPA's answer itself, and acts:
 Every call, whatever its outcome, writes one action record and one decision, in
 one transaction; the decision carries the policy revision OPA reported. A call
 OPA could not decide, or whose checker gave no readable answer, is recorded as
-an operational error and blocked.
+an operational error and blocked. So is a call whose answer from OPA the gateway
+does not act on (acts_on): its outcome and reason disagree with each other, the
+tool or the facts OPA was given, or its reason is unknown.
 """
 
 from dataclasses import dataclass
@@ -87,6 +89,39 @@ REASONS = {
         for verdict in sorted(VERDICTS - {"pass"}) + ["unrecognised"]
     },
 }
+
+# The codes a denial may carry, whatever the tool.
+DENIALS = {
+    "other-project",
+    "undeclared-tool",
+    "other-principal",
+    "rejected",
+    "no-receipt-access",
+    "stale-digests",
+    *(code for code in REASONS if code.startswith("verdict-")),
+}
+
+
+def acts_on(policy_input: dict[str, Any], outcome: str, reason: str) -> bool:
+    """Whether the gateway acts on OPA's answer to this input: the outcome and
+    the reason agree with each other, with the tool and with the facts OPA was
+    given. Any other answer is an operational error (AGENTS.md invariant 1)."""
+    review = policy_input.get("review")
+    state: str | None = policy_input.get("operation", {}).get("state")
+    match policy_input["tool"], outcome, reason:
+        case _, "deny", code:
+            return code in DENIALS
+        case "read_receipt" | "check_patch", "allow", "declared":
+            return True
+        case "publish_preview", "allow", "approved":
+            return review is not None and review["approved"] is True
+        case "publish_preview", "allow", "completed":
+            return state == "completed"
+        case "publish_preview", "review", "review-required":
+            return review is None and state in (None, "open")
+        case "publish_preview", "review", "review-pending" | "review-expired":
+            return review is not None
+    return False
 
 
 @dataclass(frozen=True)
@@ -210,19 +245,20 @@ async def publish_preview(
             raise NotBuilt(f"publish_preview: {outcome.reason} not built yet")
         record_id, decision_id = await _write(connection, record, outcome)
         answer: dict[str, Any] = {}
-        if outcome.reason == "review-required":
+        acted = (outcome.outcome, outcome.reason)
+        if acted == ("review", "review-required"):
             assert checked is not None and environment is not None
             answer = await _open(
                 connection, record, record_id, checked, outcome, now, operation
             )
-        elif outcome.reason == "review-pending":
+        elif acted == ("review", "review-pending"):
             assert operation is not None and review is not None
             answer = {
                 "patch_digest": operation.patch_digest,
                 "review_id": str(review.review_id),
                 "expires_at": _second(review.expires_at),
             }
-        elif outcome.reason == "approved":
+        elif acted == ("allow", "approved"):
             assert checked is not None and review is not None
             preview_id = await connection.scalar(
                 insert(previews)
@@ -238,7 +274,7 @@ async def publish_preview(
                 "patch_digest": checked.patch_digest,
                 "preview_id": str(preview_id),
             }
-        elif outcome.reason == "completed":
+        elif acted == ("allow", "completed"):
             written = (
                 await connection.execute(
                     select(previews).where(previews.c.operation_id == operation_id)
@@ -279,12 +315,13 @@ async def _guard(
     dispatching also needs the very action record approved, the approved policy
     revision and a review that has not expired."""
     revision = outcome.policy_revision
-    if outcome.outcome == "review" or outcome.reason == "approved":
+    dispatch = (outcome.outcome, outcome.reason) == ("allow", "approved")
+    if outcome.outcome == "review" or dispatch:
         if checked is None or not checked.passed:
             return Outcome("deny", _verdict_reason(checked), revision)
         if operation is not None and _digests(checked) != _digests(operation):
             return Outcome("deny", "stale-digests", revision)
-    if outcome.reason == "approved":
+    if dispatch:
         assert review is not None
         approved = (
             await connection.execute(
@@ -452,6 +489,8 @@ async def _ask(
         decided = await policy.decide(services.opa, policy_input)
     except policy.PolicyError:
         return Outcome("error", "policy-unavailable", None)
+    if not acts_on(policy_input, decided.outcome, decided.reason):
+        return Outcome("error", "policy-malformed", decided.policy_revision)
     if decided.outcome != "deny" and environment is None:
         # The policy and the configuration disagree; the narrower one wins.
         return Outcome("deny", "other-project", decided.policy_revision)
