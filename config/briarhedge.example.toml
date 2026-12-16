@@ -1,20 +1,33 @@
 # Example Briarhedge configuration, reviewed like code. Credentials appear only
-# as hashes (AGENTS.md invariant 12). These placeholders are the hash of no
-# credential: replace every one. The sub-issue that loads this file (#7) may
-# change its shape.
+# as hashes (AGENTS.md invariant 12), and these placeholders are the hash of no
+# credential: replace every one. It declares the configuration that
+# expectations/README.md assumes.
 
-# The two agent identities. The gateway checks each request's bearer token
-# against these SHA-256 hashes, in hex.
-[[agents]]
-principal = "agent-a"
+# Each agent, by principal: the SHA-256 of its bearer token, in hex, and for each
+# project it may call, the environment its calls run in. A project it does not
+# name is denied.
+[agents.agent-a]
 token_sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+projects = { parcel-desk = "demo" }
 
-[[agents]]
-principal = "agent-b"
+[agents.agent-b]
 token_sha256 = "1111111111111111111111111111111111111111111111111111111111111111"
+projects = { parcel-desk = "sandbox" }
 
-# The one reviewer account, which signs in only at the review service. Its
-# password is checked with hashlib.scrypt: scrypt:<n>:<r>:<p>$<salt hex>$<hash hex>.
+# The one reviewer account, which signs in only at the review service and is
+# never an agent. Its password is checked with hashlib.scrypt:
+# scrypt:<n>:<r>:<p>$<salt hex>$<hash hex>.
 [reviewer]
 name = "reviewer"
 password_scrypt = "scrypt:131072:8:1$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000"
+
+# Each project and environment: its own checkout, and one checker command run
+# in it as an argument list, without a shell. The checker runner (#8) settles
+# the bundled checker's command; these name a placeholder.
+[projects.parcel-desk.demo]
+checkout = "/checkouts/parcel-desk-demo"
+checker = ["briarhedge-checker"]
+
+[projects.parcel-desk.sandbox]
+checkout = "/checkouts/parcel-desk-sandbox"
+checker = ["briarhedge-checker"]

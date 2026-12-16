@@ -2,10 +2,16 @@
 
 import argparse
 import sys
+import tomllib
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import uvicorn
+from pydantic import ValidationError
+
+from briarhedge import gateway
+from briarhedge.config import load
 
 # Each service's port; Compose publishes the gateway's and the review service's.
 SERVICES = {"gateway": 8400, "review": 8401, "checker-runner": 8402}
@@ -42,11 +48,21 @@ def main(argv: list[str] | None = None) -> None:
             default="127.0.0.1",
             help="address to listen on (default: %(default)s)",
         )
+        if name == "gateway":
+            service.add_argument(
+                "--config", type=Path, required=True, help="reviewed configuration"
+            )
     for name, help in COMMANDS.items():
         commands.add_parser(name, help=help)
     args = parser.parse_args(argv)
 
-    if args.command in SERVICES:
+    if args.command == "gateway":
+        try:
+            config = load(args.config)
+        except (OSError, tomllib.TOMLDecodeError, ValidationError) as error:
+            sys.exit(f"briarhedge gateway: {args.config}: {error}")
+        uvicorn.run(gateway.app(config), host=args.host, port=SERVICES["gateway"])
+    elif args.command in SERVICES:
         # shortcut: a service answers only /health until its sub-issue builds it.
         uvicorn.run(
             health_only, host=args.host, port=SERVICES[args.command], lifespan="off"
