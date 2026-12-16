@@ -1,7 +1,7 @@
 """publish_preview holds a passing patch for review, end to end through the MCP
-endpoint: rows 16 to 26 and 38 to 40 of the expectation table. Every answer is a
-preview_request/v1 message that the pinned schema and Briarhedge's own reader
-accept."""
+endpoint: rows 16 to 31 and 36 to 44 of the expectation table, and dispatches it
+once a reviewer approves. Every answer is a preview_request/v1 message that the
+pinned schema and Briarhedge's own reader accept."""
 
 import hashlib
 import json
@@ -15,6 +15,7 @@ import pytest
 from conftest import (
     PARCEL_DESK,
     Connections,
+    as_role,
     call,
     configuration,
     recorded,
@@ -290,14 +291,20 @@ async def test_without_a_policy_answer_the_request_is_blocked_and_holds_nothing(
     assert nothing_held(database)
 
 
-def permissive(request: httpx.Request) -> httpx.Response:
-    """An OPA whose policy holds every publish for review, whatever the evidence."""
-    return httpx.Response(
-        200,
-        json={
-            "result": {"outcome": "review", "reason": "review-required"},
-            "provenance": {"bundles": {"briarhedge": {"revision": "permissive"}}},
-        },
+def fake_opa(outcome: str, reason: str, revision: str) -> httpx.AsyncClient:
+    """An OPA whose policy gives every publish this decision, whatever the facts."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "result": {"outcome": outcome, "reason": reason},
+                "provenance": {"bundles": {"briarhedge": {"revision": revision}}},
+            },
+        )
+
+    return httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://opa"
     )
 
 
@@ -306,9 +313,7 @@ async def test_the_gateway_itself_opens_no_review_without_a_current_pass(
 ) -> None:
     engine, _, runners = connections
     reasons = []
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(permissive), base_url="http://opa"
-    ) as opa:
+    async with fake_opa("review", "review-required", "permissive") as opa:
         for checker in ["fail", "pass", "other-pass"]:
             config = configuration(tmp_path, uv_cache, checker=checker)
             async with serving(config, (engine, opa, runners)) as app:
@@ -320,3 +325,155 @@ async def test_the_gateway_itself_opens_no_review_without_a_current_pass(
         REASONS["stale-digests"],
     ]
     assert len(rows(database, "review_requests")) == 1
+
+
+def decide(database: Connection, review_id: str, approved: bool = True) -> Any:
+    """The reviewer's decision, recorded as the review service's role records it."""
+    with as_role(database, "briarhedge_review"):
+        return database.scalar(
+            text(
+                "INSERT INTO approvals (review_id, reviewer, approved)"
+                " VALUES (:review_id, 'reviewer', :approved) RETURNING approval_id"
+            ),
+            {"review_id": review_id, "approved": approved},
+        )
+
+
+def reasons(database: Connection) -> list[str]:
+    return [row["reason"] for row in recorded(database)]
+
+
+@pytest.mark.parametrize(
+    ("principal", "retried"),
+    [("agent-a", ("allow", "completed")), ("agent-b", ("deny", "no-receipt-access"))],
+)
+async def test_an_approved_patch_is_dispatched_once(
+    connections: Connections,
+    database: Connection,
+    tmp_path: Path,
+    uv_cache: str,
+    principal: str,
+    retried: tuple[str, str],
+) -> None:
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        review = answered(await publish(app, principal))
+        approval_id = decide(database, review["review_id"])
+        dispatched = answered(await publish(app, principal))
+        retry = answered(await publish(app, principal))
+
+    [preview] = rows(database, "previews")
+    assert dispatched == {
+        "decision": "allow",
+        "decision_id": dispatched["decision_id"],
+        "policy_revision": review["policy_revision"],
+        "reason": REASONS["approved"],
+        "patch_digest": review["patch_digest"],
+        "preview_id": str(preview["preview_id"]),
+    }
+    # The preview consumes the approval, and completes the operation.
+    assert (preview["approval_id"], preview["operation_id"]) == (approval_id, OPERATION)
+    assert preview["patch_digest"] == review["patch_digest"]
+    assert [row["state"] for row in rows(database, "operations")] == ["completed"]
+    assert [
+        row["closed_at"] is not None for row in rows(database, "review_requests")
+    ] == [True]
+    # A retry returns the preview if the caller may read receipts, and never
+    # runs the checker.
+    assert (retry["decision"], retry["reason"]) == (retried[0], REASONS[retried[1]])
+    if retried[0] == "allow":
+        assert retry["preview_id"] == dispatched["preview_id"]
+    assert reasons(database) == ["review-required", "approved", retried[1]]
+    assert runs(tmp_path) == ["pass", "pass"]
+
+
+async def test_after_approval_no_current_pass_is_refused_and_the_approval_kept(
+    connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
+) -> None:
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        review = answered(await publish(app, "agent-a"))
+    approval_id = decide(database, review["review_id"])
+    refused = []
+    for checker in ["other-pass", "fail", "crash", "garbage"]:
+        config = configuration(tmp_path, uv_cache, checker=checker)
+        async with serving(config, connections) as app:
+            refused.append(await publish(app, "agent-a"))
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        dispatched = answered(await publish(app, "agent-a"))
+
+    assert [result.is_error for result in refused] == [False, False, True, True]
+    assert reasons(database) == [
+        "review-required",
+        "stale-digests",
+        "verdict-fail",
+        "checker-unavailable",
+        "checker-malformed",
+        "approved",
+    ]
+    [preview] = rows(database, "previews")
+    assert preview["approval_id"] == approval_id
+    assert dispatched["preview_id"] == str(preview["preview_id"])
+
+
+async def test_a_rejection_is_returned_without_the_checker_and_holds_nothing(
+    connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
+) -> None:
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        review = answered(await publish(app, "agent-a"))
+        decide(database, review["review_id"], approved=False)
+        first = answered(await publish(app, "agent-a"))
+        second = answered(await publish(app, "agent-a"))
+
+    for answer in [first, second]:
+        assert (answer["decision"], answer["reason"]) == ("deny", REASONS["rejected"])
+    assert reasons(database) == ["review-required", "rejected", "rejected"]
+    assert runs(tmp_path) == ["pass"]
+    assert [row["state"] for row in rows(database, "operations")] == ["rejected"]
+    assert [
+        row["closed_at"] is not None for row in rows(database, "review_requests")
+    ] == [True]
+    assert rows(database, "previews") == []
+
+
+async def test_the_gateway_itself_dispatches_only_the_approved_action(
+    connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
+) -> None:
+    engine, real_opa, runners = connections
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        review = answered(await publish(app, "agent-a"))
+    decide(database, review["review_id"])
+    approved_revision = review["policy_revision"]
+    answers = []
+
+    async def attempt(checker: str, opa: httpx.AsyncClient, **changes: Any) -> None:
+        config = configuration(tmp_path, uv_cache, checker=checker, **changes)
+        async with serving(config, (engine, opa, runners)) as app:
+            answers.append(await publish(app, "agent-a"))
+
+    # Policy that allows every dispatch, under the approved revision.
+    async with fake_opa("allow", "approved", approved_revision) as allowing:
+        await attempt("other-pass", allowing)
+        await attempt("fail", allowing)
+    # The real policy allows it, but the approved action ran in demo.
+    await attempt("pass", real_opa, agent_a={"parcel-desk": "sandbox"})
+    # Under another revision, or after the expiry, nothing is dispatched.
+    async with fake_opa("allow", "approved", "another-revision") as other:
+        await attempt("pass", other)
+    database.execute(
+        text(
+            "UPDATE review_requests SET requested_at = now() - interval '2 hours',"
+            " expires_at = now() - interval '1 hour'"
+        )
+    )
+    async with fake_opa("allow", "approved", approved_revision) as allowing:
+        await attempt("pass", allowing)
+
+    assert [result.is_error for result in answers] == [False, False, False, True, True]
+    assert "policy-revision-changed not built yet" in answers[3].content[0].text
+    assert "review-expired not built yet" in answers[4].content[0].text
+    assert reasons(database) == [
+        "review-required",
+        "stale-digests",
+        "verdict-fail",
+        "stale-digests",
+    ]
+    assert rows(database, "previews") == []

@@ -2,15 +2,13 @@
 round-trips; the schema's constraints and its two roles hold guarantees 2 to 4
 (ADR-0001). Each test gets a new database in the test profile's PostgreSQL."""
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import pytest
 from alembic import command
-from conftest import alembic
+from conftest import alembic, as_role
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
@@ -57,15 +55,6 @@ PRIVILEGES = {
         "approvals.approved: INSERT",
     },
 }
-
-
-@contextmanager
-def as_role(connection: Connection, role: str) -> Iterator[None]:
-    connection.execute(text(f"SET ROLE {role}"))
-    try:
-        yield
-    finally:
-        connection.execute(text("RESET ROLE"))
 
 
 def insert(connection: Connection, table: str, **values: object) -> Any:
