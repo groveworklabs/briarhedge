@@ -24,12 +24,13 @@ name = "reviewer"
 password_scrypt = "scrypt:131072:8:1$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000"
 
 # Each project and environment: its own checkout, as the checker runner sees it;
-# one checker command, run there as an argument list without a shell; the
-# variables that are its whole environment, apart from what the runner fixes;
-# what renders read_receipt's receipt, run the same way; its timeout in seconds
-# (300 if not given); and the runner the gateway asks. These run the bundled
-# checker on the nickname fixture's receipt check, and render the seeded order's
-# receipt from the pinned application.
+# one checker command, run as an argument list without a shell, never in the
+# checkout but told where it is in CHECKOUT; the variables that are its whole
+# environment, apart from what the runner fixes; what renders read_receipt's
+# receipt, run the same way; its timeout in seconds (300 if not given); and the
+# runner the gateway asks. These run the bundled checker on the nickname
+# fixture's receipt check, and render the seeded order's receipt from the pinned
+# application.
 [projects.parcel-desk.demo]
 checkout = "/checkouts/parcel-desk-demo"
 checker = ["/app/bin/python", "-m", "briarhedge.checker", "--parcel-desk", "/opt/parcel-desk", "--wheels", "/opt/wheels", "show-nickname"]

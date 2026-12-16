@@ -3,11 +3,15 @@
 configuration; the runner holds none, and no credential.
 
 POST /run takes a checkout, a command (an argument list, run without a shell),
-configured variables and a timeout in seconds. The command runs in the checkout,
-one run per checkout at a time, in its own process group, with a fresh temporary
-directory and an environment of the configured variables alone, except that
-the runner fixes TMPDIR and HOME to that directory and keeps bytecode writing
-and pytest's cache off. Its standard output is the answer:
+configured variables and a timeout in seconds. The command runs one run per
+checkout at a time, in its own process group, with an environment of the
+configured variables alone, except for what the runner fixes. It starts in a
+fresh, empty temporary directory, never in the checkout, which it finds in
+CHECKOUT; TMPDIR and HOME are that directory too. Bytecode writing and pytest's
+cache are off, and Python never imports from its working directory or a
+script's (PYTHONSAFEPATH). So nothing in the checkout runs unless the command
+itself runs it, and nothing a run writes is imported in its place. Its
+standard output is the answer:
 
 - 200 with the output, when the command exits 0;
 - 502 when it cannot start, exits otherwise, is killed or prints too much;
@@ -46,11 +50,15 @@ class Run(BaseModel):
     timeout: Annotated[float, Field(gt=0)]
 
 
-def environment(variables: dict[str, str], scratch: str) -> dict[str, str]:
+def environment(
+    variables: dict[str, str], scratch: str, checkout: str
+) -> dict[str, str]:
     return variables | {
         "TMPDIR": scratch,
         "HOME": scratch,
+        "CHECKOUT": checkout,
         "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONSAFEPATH": "1",
         "PYTEST_ADDOPTS": "-p no:cacheprovider",
     }
 
@@ -76,8 +84,8 @@ async def run(request: Run) -> Response:
         try:
             process = await asyncio.create_subprocess_exec(
                 *request.command,
-                cwd=request.checkout,
-                env=environment(request.variables, scratch),
+                cwd=scratch,
+                env=environment(request.variables, scratch, request.checkout),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,

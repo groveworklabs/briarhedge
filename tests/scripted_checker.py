@@ -1,8 +1,8 @@
 """A scripted checker for tests: python scripted_checker.py BEHAVIOUR.
 
 A verdict (pass, fail, stale, missing, inconclusive, or any other word) prints
-that answer, and adds a line to the file `runs` in the checkout, so a test can
-count the runs. The other behaviours: other-pass (a pass for another patch),
+that answer, and adds a line to the file `runs` in the checkout (CHECKOUT), so a
+test can count the runs. The other behaviours: other-pass (a pass for another patch),
 planted and planted-receipt (a pass and a receipt holding PLANTED),
 wrong-digest, garbage, crash, hang, flood, environment (prints what the runner
 gave it) and slow (prints when it ran).
@@ -60,7 +60,7 @@ def main(behaviour: str) -> None:
         # A child that keeps standard output open outlives this process unless
         # the runner kills the whole group. Its PID goes in the checkout.
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-        with open("child.pid", "w") as pid:
+        with open(os.path.join(os.environ["CHECKOUT"], "child.pid"), "w") as pid:
             pid.write(str(child.pid))
         time.sleep(60)
     elif behaviour == "flood":
@@ -81,7 +81,7 @@ def main(behaviour: str) -> None:
         time.sleep(0.5)
         print(json.dumps({"start": start, "end": time.monotonic()}))
     else:
-        with open("runs", "a") as runs:
+        with open(os.path.join(os.environ["CHECKOUT"], "runs"), "a") as runs:
             runs.write(f"{behaviour}\n")
         print(answer(behaviour))
 

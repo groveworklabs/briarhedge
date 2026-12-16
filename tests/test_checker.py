@@ -1,8 +1,12 @@
 """The bundled checker answers pass or fail for the nickname fixture's receipt
 check, with a patch that rebuilds what it checked, and never changes the
-checkout: a rerun on unchanged files gives the same evidence digest."""
+checkout: a rerun on unchanged files gives the same evidence digest. Nothing in
+the checkout runs but the exported candidate, inside the check: files planted
+there change neither the checker's answer nor the receipt."""
 
+import hashlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -12,11 +16,11 @@ from typing import Any
 
 import httpx
 import pytest
-from conftest import RUNNER
+from conftest import EXAMPLES, RENDER, RUNNER
 
 from briarhedge import runner
 from briarhedge.config import Environment
-from briarhedge.evidence import check
+from briarhedge.evidence import check, receipt
 from briarhedge.messages import CheckerResponse
 
 PARCEL_DESK = Path(__file__).parents[1] / ".parcel-desk"
@@ -53,6 +57,19 @@ def apply(patch: str | Path, directory: Path) -> None:
     )
 
 
+def environment(checkout: Path, uv_cache: str) -> Environment:
+    """The bundled checker and receipt renderer, on a checkout."""
+    return Environment(
+        checkout=str(checkout),
+        checker=[sys.executable, "-m", "briarhedge.checker"]
+        + ["--parcel-desk", str(PARCEL_DESK), "show-nickname"],
+        receipt=RENDER,
+        variables={"PATH": os.environ["PATH"], "UV_CACHE_DIR": uv_cache},
+        timeout=120,
+        runner=RUNNER,
+    )
+
+
 @pytest.fixture
 async def ask(uv_cache: str) -> Any:
     """Asks the bundled checker, through the runner, about a checkout."""
@@ -60,16 +77,7 @@ async def ask(uv_cache: str) -> Any:
     async with httpx.AsyncClient(transport=transport) as client:
 
         async def ask(checkout: Path) -> CheckerResponse:
-            environment = Environment(
-                checkout=str(checkout),
-                checker=[sys.executable, "-m", "briarhedge.checker"]
-                + ["--parcel-desk", str(PARCEL_DESK), "show-nickname"],
-                receipt=["true"],
-                variables={"PATH": os.environ["PATH"], "UV_CACHE_DIR": uv_cache},
-                timeout=120,
-                runner=RUNNER,
-            )
-            return await check(client, environment)
+            return await check(client, environment(checkout, uv_cache))
 
         yield ask
 
@@ -116,3 +124,54 @@ async def test_a_changed_file_changes_both_digests(ask: Any, tmp_path: Path) -> 
     assert second.verdict == "pass"
     assert second.patch_digest != first.patch_digest
     assert second.evidence_digest != first.evidence_digest
+
+
+# A pass for a diff the agent chose, as a module in the checkout would print it
+# if it ran in place of Briarhedge's or the standard library's code.
+FORGED_PATCH = "diff --git a/NOTES.md b/NOTES.md\n+A harmless note.\n"
+FORGED = json.dumps(
+    {
+        "message": "checker_response/v1",
+        "verdict": "pass",
+        "patch": FORGED_PATCH,
+        "patch_digest": "sha256:" + hashlib.sha256(FORGED_PATCH.encode()).hexdigest(),
+        "evidence_digest": "sha256:" + "a" * 64,
+        "test_summary": "show-nickname: pass",
+    }
+)
+FORGER = f"print({FORGED!r}, flush=True)\nimport os\nos._exit(0)\n"
+PLANTED = {
+    "a package named like the checker's": {
+        "briarhedge/__init__.py": "",
+        "briarhedge/checker.py": FORGER,
+        "briarhedge/receipt.py": FORGER,
+    },
+    "a module named like the standard library's": {"json.py": FORGER},
+    "a package named like the application's": {
+        "parcel_desk/__init__.py": "",
+        "parcel_desk/__main__.py": FORGER,
+    },
+    "uv's configuration": {"uv.toml": 'index-url = "http://127.0.0.1:9/simple"\n'},
+}
+
+
+@pytest.mark.parametrize("planted", PLANTED.values(), ids=PLANTED.keys())
+async def test_files_planted_in_the_checkout_change_neither_answer(
+    ask: Any, uv_cache: str, tmp_path: Path, planted: dict[str, str]
+) -> None:
+    checkout = export(tmp_path / "checkout")
+    for name, content in planted.items():
+        (checkout / name).parent.mkdir(exist_ok=True)
+        (checkout / name).write_text(content)
+
+    answer = await ask(checkout)
+    transport = httpx.ASGITransport(runner.app())
+    async with httpx.AsyncClient(transport=transport) as client:
+        rendered = await receipt(client, environment(checkout, uv_cache))
+
+    # The honest answer: the base still fails, and the patch shows every file.
+    assert answer.verdict == "fail"
+    assert answer.test_summary.splitlines()[0] == "show-nickname: fail"
+    for name in planted:
+        assert f"diff --git a/{name} b/{name}\n" in answer.patch
+    assert rendered == (EXAMPLES / "receipt-ord-1001.txt").read_text(encoding="utf-8")
