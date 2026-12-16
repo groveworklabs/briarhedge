@@ -5,14 +5,12 @@ token."""
 from collections.abc import AsyncIterator
 from typing import Any
 
-import httpx2
+import httpx
 import pytest
-from conftest import token
-from mcp import Client
-from mcp.client.streamable_http import streamable_http_client
+from conftest import http, mcp_client, token
 from starlette.applications import Starlette
 
-from briarhedge import gateway
+from briarhedge import calls, gateway
 from briarhedge.config import Config
 
 URL = "http://127.0.0.1:8400"
@@ -24,21 +22,17 @@ pytestmark = pytest.mark.anyio
 
 @pytest.fixture
 async def app(reviewed: dict[str, Any]) -> AsyncIterator[Starlette]:
-    served = gateway.app(Config.model_validate(reviewed))
-    async with served.router.lifespan_context(served):
-        yield served
-
-
-def http(app: Starlette, **headers: str) -> httpx2.AsyncClient:
-    return httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app), base_url=URL, headers=headers
-    )
-
-
-def client(app: Starlette, principal: str, **headers: str) -> Client:
-    """An MCP client presenting the principal's token."""
-    authorised = http(app, Authorization=f"Bearer {token(principal)}", **headers)
-    return Client(streamable_http_client(f"{URL}/mcp", http_client=authorised))
+    """The gateway, with a database, OPA and runners it never reaches here."""
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:9") as nowhere:
+        services = calls.Services(
+            Config.model_validate(reviewed),
+            calls.database("postgresql+psycopg://nobody@127.0.0.1:9/none"),
+            nowhere,
+            nowhere,
+        )
+        served = gateway.app(services)
+        async with served.router.lifespan_context(served):
+            yield served
 
 
 @pytest.mark.parametrize(
@@ -86,14 +80,14 @@ async def test_a_request_to_a_non_loopback_host_is_refused(app: Starlette) -> No
 
 
 async def test_a_loopback_origin_is_served(app: Starlette) -> None:
-    async with client(app, "agent-a", Origin=URL) as mcp:
+    async with mcp_client(app, "agent-a", Origin=URL) as mcp:
         tools = await mcp.list_tools()
 
     assert tools.tools
 
 
 async def test_no_tool_parameter_carries_evidence_or_identity(app: Starlette) -> None:
-    async with client(app, "agent-a") as mcp:
+    async with mcp_client(app, "agent-a") as mcp:
         tools = await mcp.list_tools()
 
     assert {
@@ -105,7 +99,6 @@ async def test_no_tool_parameter_carries_evidence_or_identity(app: Starlette) ->
     }
 
 
-@pytest.mark.parametrize("tool", ["read_receipt", "check_patch", "publish_preview"])
 @pytest.mark.parametrize(
     ("principal", "project", "denied"),
     [
@@ -116,20 +109,20 @@ async def test_no_tool_parameter_carries_evidence_or_identity(app: Starlette) ->
         ("agent-a", "undeclared-desk", True),
     ],
 )
-async def test_each_tool_takes_the_principal_from_the_token(
-    app: Starlette, tool: str, principal: str, project: str, denied: bool
+async def test_publish_preview_takes_the_principal_from_the_token(
+    app: Starlette, principal: str, project: str, denied: bool
 ) -> None:
     other = "agent-b" if principal == "agent-a" else "agent-a"
     # An argument naming the other agent is not an identity.
     arguments = {"project": project, "operation_id": "op-1", "principal": other}
-    async with client(app, principal) as mcp:
-        result = await mcp.call_tool(tool, arguments)
+    async with mcp_client(app, principal) as mcp:
+        result = await mcp.call_tool("publish_preview", arguments)
 
     text = " ".join(getattr(part, "text", "") for part in result.content)
     assert result.is_error
     assert ("denied: other-project" in text) is denied
-    # shortcut: until #9 and #10 build the tools, an allowed call stops here.
-    assert (f"{tool}: not built yet" in text) is not denied
+    # shortcut: until #10 builds publish_preview, an allowed call stops here.
+    assert ("publish_preview: not built yet" in text) is not denied
 
 
 async def test_health_needs_no_token(app: Starlette) -> None:

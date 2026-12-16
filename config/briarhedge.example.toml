@@ -24,16 +24,20 @@ password_scrypt = "scrypt:131072:8:1$00000000000000000000000000000000$0000000000
 # Each project and environment: its own checkout, as the checker runner sees it;
 # one checker command, run there as an argument list without a shell; the
 # variables that are its whole environment, apart from what the runner fixes;
-# its timeout in seconds (300 if not given); and the runner the gateway asks.
-# These run the bundled checker on the nickname fixture's receipt check.
+# what renders read_receipt's receipt, run the same way; its timeout in seconds
+# (300 if not given); and the runner the gateway asks. These run the bundled
+# checker on the nickname fixture's receipt check, and render the seeded order's
+# receipt from the pinned application.
 [projects.parcel-desk.demo]
 checkout = "/checkouts/parcel-desk-demo"
 checker = ["/app/bin/python", "-m", "briarhedge.checker", "--parcel-desk", "/opt/parcel-desk", "--wheels", "/opt/wheels", "show-nickname"]
+receipt = ["/app/bin/python", "-m", "briarhedge.receipt", "--parcel-desk", "/opt/parcel-desk", "--wheels", "/opt/wheels", "ord-1001"]
 variables = { PATH = "/usr/local/bin:/usr/bin:/bin" }
 runner = "http://checker-runner:8402"
 
 [projects.parcel-desk.sandbox]
 checkout = "/checkouts/parcel-desk-sandbox"
 checker = ["/app/bin/python", "-m", "briarhedge.checker", "--parcel-desk", "/opt/parcel-desk", "--wheels", "/opt/wheels", "show-nickname"]
+receipt = ["/app/bin/python", "-m", "briarhedge.receipt", "--parcel-desk", "/opt/parcel-desk", "--wheels", "/opt/wheels", "ord-1001"]
 variables = { PATH = "/usr/local/bin:/usr/bin:/bin" }
 runner = "http://checker-runner:8402"

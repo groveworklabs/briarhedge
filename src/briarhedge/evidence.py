@@ -1,11 +1,11 @@
 """The gateway's side of the checker runner: ask the environment's runner to run
-its checker, and read the answer (AGENTS.md invariant 2). Every call asks
-afresh; nothing is cached.
+its checker or render its receipt, and read the answer (AGENTS.md invariant 2).
+Every call asks afresh; nothing is cached.
 
-No answer (the runner cannot be reached, or the check timed out, crashed or
-printed too much) raises Unavailable. An answer that is not checker_response/v1,
-or whose patch digest is not the SHA-256 of its patch, raises Malformed. Both
-block the action.
+No answer (the runner cannot be reached, or the command timed out, crashed or
+printed too much) raises Unavailable. A checker answer that is not
+checker_response/v1, or whose patch digest is not the SHA-256 of its patch, and
+a receipt that is not UTF-8, raise Malformed. Both block the action.
 """
 
 import hashlib
@@ -24,9 +24,26 @@ class Unavailable(Exception):
 
 
 async def check(client: httpx.AsyncClient, environment: Environment) -> CheckerResponse:
+    answer = read_checker_response(await _run(client, environment, environment.checker))
+    recomputed = "sha256:" + hashlib.sha256(answer.patch.encode()).hexdigest()
+    if answer.patch_digest != recomputed:
+        raise Malformed("patch_digest is not the SHA-256 of the patch")
+    return answer
+
+
+async def receipt(client: httpx.AsyncClient, environment: Environment) -> str:
+    try:
+        return (await _run(client, environment, environment.receipt)).decode()
+    except UnicodeDecodeError:
+        raise Malformed("the receipt is not UTF-8") from None
+
+
+async def _run(
+    client: httpx.AsyncClient, environment: Environment, command: list[str]
+) -> bytes:
     run = {
         "checkout": environment.checkout,
-        "command": environment.checker,
+        "command": command,
         "variables": environment.variables,
         "timeout": environment.timeout,
     }
@@ -40,8 +57,4 @@ async def check(client: httpx.AsyncClient, environment: Environment) -> CheckerR
         ) from None
     if response.status_code != 200:
         raise Unavailable(f"checker runner answered {response.status_code}")
-    answer = read_checker_response(response.content)
-    recomputed = "sha256:" + hashlib.sha256(answer.patch.encode()).hexdigest()
-    if answer.patch_digest != recomputed:
-        raise Malformed("patch_digest is not the SHA-256 of the patch")
-    return answer
+    return response.content

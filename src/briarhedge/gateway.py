@@ -8,6 +8,8 @@ path or identity (AGENTS.md invariant 6). Requests must name a loopback Host,
 and an Origin, when present, must be loopback too.
 """
 
+from collections.abc import Awaitable
+
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
@@ -19,7 +21,9 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 
-from briarhedge.config import Config, Environment
+from briarhedge import calls
+from briarhedge.calls import Services
+from briarhedge.config import Config
 
 LOOPBACK = TransportSecuritySettings(
     enable_dns_rebinding_protection=True,
@@ -50,36 +54,38 @@ async def health(request: Request) -> PlainTextResponse:
     return PlainTextResponse("ok\n")
 
 
-def app(config: Config) -> Starlette:
+def app(services: Services) -> Starlette:
+    config = services.config
     server = MCPServer("briarhedge", token_verifier=ConfiguredTokens(config), auth=AUTH)
 
-    def environment(project: str) -> Environment:
-        """The caller's environment for the project; an undeclared project is denied."""
+    def principal() -> str:
         token = get_access_token()
         if token is None:
             raise ToolError("unauthenticated")
-        found = config.environment(token.client_id, project)
-        if found is None:
-            raise ToolError("denied: other-project")
-        return found
+        return token.client_id
 
-    # shortcut: the tools stop after resolving the call until #9 and #10 build them.
-    @server.tool()
-    async def read_receipt(project: str) -> str:
-        """Read the seeded collection receipt from the project's application."""
-        environment(project)
-        raise ToolError("read_receipt: not built yet")
+    async def served(call: Awaitable[dict[str, str]]) -> dict[str, str]:
+        try:
+            return await call
+        except calls.Blocked as blocked:
+            raise ToolError(str(blocked)) from None
 
     @server.tool()
-    async def check_patch(project: str) -> str:
-        """Check the project's current patch and report the checker's verdict."""
-        environment(project)
-        raise ToolError("check_patch: not built yet")
+    async def read_receipt(project: str) -> dict[str, str]:
+        """Read the seeded collection receipt from the project's pinned application."""
+        return await served(calls.read_receipt(services, principal(), project))
 
+    @server.tool()
+    async def check_patch(project: str) -> dict[str, str]:
+        """Check the project's current patch: the checker's verdict and digests."""
+        return await served(calls.check_patch(services, principal(), project))
+
+    # shortcut: publish_preview stops after resolving the call until #10 builds it.
     @server.tool()
     async def publish_preview(project: str, operation_id: str) -> str:
         """Write a receipt preview of the project's patch, once a reviewer approves."""
-        environment(project)
+        if config.environment(principal(), project) is None:
+            raise ToolError("denied: other-project")
         raise ToolError("publish_preview: not built yet")
 
     server.custom_route("/health", methods=["GET"])(health)

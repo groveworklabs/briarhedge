@@ -49,3 +49,17 @@ def test_the_gateway_refuses_a_plain_token_without_repeating_it(
     assert message.startswith(f"briarhedge gateway: {path}: ")
     assert "agents.agent-a.token_sha256" in message
     assert secret not in message
+
+
+def test_the_gateway_needs_its_database_and_opa(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("BRIARHEDGE_DATABASE_URL", raising=False)
+    monkeypatch.delenv("BRIARHEDGE_OPA_URL", raising=False)
+
+    with pytest.raises(SystemExit) as exited:
+        main(["gateway", "--config", str(EXAMPLE)])
+
+    assert exited.value.code == (
+        "briarhedge gateway: set BRIARHEDGE_DATABASE_URL, BRIARHEDGE_OPA_URL"
+    )

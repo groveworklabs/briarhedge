@@ -73,6 +73,21 @@ class Git:
         self("--work-tree", str(directory), "checkout-index", "--all", cwd=directory)
 
 
+def uv_environment(scratch: Path, wheels: Path | None) -> dict[str, str]:
+    """This environment for uv, with this Python; with wheels, offline and
+    installing only from them."""
+    environment = dict(os.environ, UV_PYTHON=sys.executable)
+    if wheels is not None:
+        environment |= {
+            "UV_OFFLINE": "1",
+            "UV_NO_INDEX": "1",
+            "UV_FIND_LINKS": str(wheels),
+            "UV_PYTHON_DOWNLOADS": "never",
+            "UV_CACHE_DIR": str(scratch / "uv-cache"),
+        }
+    return environment
+
+
 def outcomes(report: Path) -> dict[str, str]:
     """Each case's outcome in a JUnit report, by classname::name."""
     found: dict[str, str] = {}
@@ -104,15 +119,7 @@ def check(
         candidate = scratch / "candidate"
         git.export(checked, candidate)
 
-        environment = dict(os.environ, UV_PYTHON=sys.executable)
-        if wheels is not None:
-            environment |= {
-                "UV_OFFLINE": "1",
-                "UV_NO_INDEX": "1",
-                "UV_FIND_LINKS": str(wheels),
-                "UV_PYTHON_DOWNLOADS": "never",
-                "UV_CACHE_DIR": str(scratch / "uv-cache"),
-            }
+        environment = uv_environment(scratch, wheels)
         report = scratch / "report.xml"
         run_check = parcel_desk / "fixtures" / "nickname" / "run_check.py"
         status = subprocess.run(

@@ -48,8 +48,10 @@ class Reviewer(_Reviewed):
 class Environment(_Reviewed):
     # As the runner sees it.
     checkout: AbsolutePath
-    # An argument list, run without a shell.
+    # Argument lists, run without a shell: the checker, and what renders
+    # read_receipt's receipt.
     checker: Annotated[list[Argument], Field(min_length=1)]
+    receipt: Annotated[list[Argument], Field(min_length=1)]
     # The checker's whole environment, apart from what the runner fixes.
     variables: dict[Variable, str] = {}
     timeout: Annotated[int, Field(gt=0)] = 300
@@ -93,12 +95,16 @@ class Config(_Reviewed):
                 return principal
         return None
 
-    def environment(self, principal: str, project: str) -> Environment | None:
-        """Where the principal's calls for the project run, or None if undeclared."""
+    def environment(
+        self, principal: str, project: str
+    ) -> tuple[str, Environment] | None:
+        """The name and settings of the environment the principal's calls for the
+        project run in, or None if undeclared."""
         agent = self.agents.get(principal)
         if agent is None or project not in agent.projects:
             return None
-        return self.projects[project][agent.projects[project]]
+        name = agent.projects[project]
+        return name, self.projects[project][name]
 
 
 def load(path: Path) -> Config:
