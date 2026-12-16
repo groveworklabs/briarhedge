@@ -23,6 +23,12 @@ projects = { parcel-desk = "sandbox" }
 name = "reviewer"
 password_scrypt = "scrypt:131072:8:1$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000"
 
+# Each review expires this many seconds after its request, on the database's
+# clock (600 if not given). At its expiry a review, approved or not, is void,
+# and the agent's next call opens a new review for the same operation.
+[reviews]
+expiry_seconds = 600
+
 # Each project and environment: its own checkout, as the checker runner sees it;
 # one checker command, run as an argument list without a shell, never in the
 # checkout but told where it is in CHECKOUT; the variables that are its whole

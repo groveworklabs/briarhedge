@@ -67,3 +67,15 @@ test_an_approved_publish_missing_a_fact_is_not_allowed if {
 		briarhedge.decision.outcome != "allow" with input as json.remove(_approved, [concat("/", path)])
 	}
 }
+
+# The deadline, in the time format the gateway sends: an approval is current
+# until the second its review expires, and void from that second on.
+test_an_approval_one_second_before_its_deadline_is_allowed if {
+	before := object.union(_approved, {"time": "2026-12-15T10:09:59.000000Z"})
+	briarhedge.decision == {"outcome": "allow", "reason": "approved"} with input as before
+}
+
+test_an_approval_at_its_deadline_has_expired if {
+	at := object.union(_approved, {"time": "2026-12-15T10:10:00.000000Z"})
+	briarhedge.decision == {"outcome": "review", "reason": "review-expired"} with input as at
+}
