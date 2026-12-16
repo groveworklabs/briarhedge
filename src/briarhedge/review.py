@@ -14,7 +14,10 @@ and patch digest, the only columns its role may read. The listing grants
 nothing, so it needs no sign-in, and no MCP tool returns or links to it.
 
 The diff is text the agent wrote, so every response carries a Content Security
-Policy with script-src 'none', and the templates escape everything. Every
+Policy with script-src 'none', and the templates escape everything. The diff and
+the test summary are drawn in the order they are stored, and each character that
+could reorder or hide text is shown as its code point under a warning (marked),
+so the reviewer reads the characters the approval binds. Every
 request must name a loopback Host, and a loopback Origin when it names one. The
 session cookie is signed, HttpOnly and SameSite=Strict, and every form carries
 the session's CSRF token.
@@ -41,6 +44,7 @@ from fastapi.responses import (
 )
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
+from markupsafe import Markup, escape
 from sqlalchemy import URL, func, literal, select
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -110,6 +114,43 @@ def _scrypt(password: str, salt: bytes, n: int, r: int, p: int, length: int) -> 
     )
 
 
+# Letters and marks that draw as nothing although Python counts them printable:
+# the default-ignorable ones (Unicode's DerivedCoreProperties) outside Cf and Cn.
+INVISIBLE = {
+    *"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0",
+    *map(chr, range(0xFE00, 0xFE10)),
+    *map(chr, range(0xE0100, 0xE01F0)),
+}
+# Everything but tab, newline and printable ASCII, to look at one by one.
+UNUSUAL = re.compile(r"[^\t\n -~]")
+
+
+def _hides(character: str) -> bool:
+    """Whether a character can reorder or hide text: a control, a format
+    character such as a direction control or a zero-width one, a line or
+    paragraph separator, a space other than ASCII's, a private or unassigned
+    code point, or an invisible letter or mark."""
+    return not character.isprintable() or character in INVISIBLE
+
+
+def marked(text: str) -> Markup:
+    """The text, escaped, with each character that can reorder or hide text
+    shown as its highlighted code point, such as <U+202E>."""
+
+    def marker(found: re.Match[str]) -> str:
+        character = found[0]
+        if not _hides(character):
+            return character
+        return f"<mark>&lt;U+{ord(character):04X}&gt;</mark>"
+
+    return Markup(UNUSUAL.sub(marker, str(escape(text))))
+
+
+def hidden(text: str) -> int:
+    """How many characters in the text can reorder or hide it."""
+    return sum(map(_hides, UNUSUAL.findall(text)))
+
+
 def _utc(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
@@ -150,6 +191,8 @@ def app(config: Config, engine: AsyncEngine) -> FastAPI:
         autoescape=True,
     )
     environment.filters["utc"] = _utc
+    environment.filters["marked"] = marked
+    environment.filters["hidden"] = hidden
     pages = Jinja2Templates(env=environment)
 
     @asynccontextmanager

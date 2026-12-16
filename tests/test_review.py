@@ -238,3 +238,31 @@ def test_a_password_checks_only_against_its_own_hash() -> None:
     assert review.verify("secret", hashed)
     assert not review.verify("Secret", hashed)
     assert hashed != review.scrypt_hash("secret", n=2**14)
+
+
+# Characters that reorder text (direction controls) or hide it (zero-width,
+# invisible and blank-looking characters, and controls), each shown as a marker.
+HIDDEN = [
+    *"\u061c\u200b\u200c\u200d\u200e\u200f\u2028\u2029",
+    *"\u202a\u202b\u202c\u202d\u202e\u2060\u2066\u2067\u2068\u2069",
+    *"\u00ad\u034f\u115f\u1160\u17b4\u180b\u3164\ufe0f\uffa0\ufeff",
+    *"\u00a0\u3000\r\x00\x1b\x7f\x85",
+    "\U000e0041",
+    "\U000e0100",
+]
+SHOWN = [*"a ~\t\n\u00e9\u0436\u4e2d\u05d0\u0627", "\U0001f600"]
+
+
+@pytest.mark.parametrize("character", HIDDEN, ids=[f"U+{ord(c):04X}" for c in HIDDEN])
+def test_a_character_that_reorders_or_hides_text_becomes_a_marker(
+    character: str,
+) -> None:
+    marker = f"&lt;U+{ord(character):04X}&gt;"
+    assert review.marked(f"a{character}b") == f"a<mark>{marker}</mark>b"
+
+
+def test_every_other_character_is_shown_as_itself_and_escaped() -> None:
+    text = "".join(SHOWN) + '<b class="x">&amp;'
+    escaped = "&lt;b class=&#34;x&#34;&gt;&amp;amp;"
+
+    assert review.marked(text) == "".join(SHOWN) + escaped

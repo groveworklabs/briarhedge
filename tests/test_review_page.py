@@ -18,6 +18,12 @@ HOSTILE = (
     "diff --git a/receipt b/receipt\n"
     '+<script>alert("agent")</script><b>bold</b><img src=x onerror=alert(1)>\n'
 )
+# Trojan Source: drawn as is, this line reads `if access != "user": # admin
+# only`, but the string compared is not "user".
+TROJAN = (
+    "diff --git a/access.py b/access.py\n"
+    '+    if access != "user\u202e \u2066# admin only\u2069 \u2066":\n'
+)
 
 
 @pytest.fixture
@@ -77,7 +83,9 @@ def test_the_reviewer_approves_and_rejects_and_a_hostile_diff_stays_text(
     page.get_by_role("link", name=approve).click()
     diff = page.locator("#diff")
     assert diff.text_content() == HOSTILE
-    assert diff.locator("*").count() == 0
+    # No element but the one that keeps the text in the order it is stored.
+    assert diff.locator("*").count() == diff.locator("bdo[dir=ltr]").count() == 1
+    expect(page.locator("#hidden-characters")).to_have_count(0)
     page.get_by_role("button", name="Approve").click()
     expect(page.get_by_role("heading", name="Approved")).to_be_visible()
 
@@ -94,3 +102,35 @@ def test_the_reviewer_approves_and_rejects_and_a_hostile_diff_stays_text(
         (reject, "reviewer", False),
     }
     assert database.scalar(text("SELECT count(*) FROM previews")) == 0
+
+
+def test_characters_that_reorder_or_hide_text_are_marked_under_a_warning(
+    page: Page, served: str, database: Connection
+) -> None:
+    trojan = pending_review(database, TROJAN, test_summary="show-nickname: pass\u200b")
+
+    page.goto(f"{served}/")
+    page.get_by_label("Name").fill("reviewer")
+    page.get_by_label("Password").fill(REVIEWER_PASSWORD)
+    page.get_by_role("button", name="Sign in").click()
+    page.goto(f"{served}/reviews/{trojan}")
+
+    diff = page.locator("#diff")
+    assert diff.text_content() == (
+        "diff --git a/access.py b/access.py\n"
+        '+    if access != "user<U+202E> <U+2066># admin only<U+2069> <U+2066>":\n'
+    )
+    assert diff.locator("mark").all_text_contents() == [
+        "<U+202E>",
+        "<U+2066>",
+        "<U+2069>",
+        "<U+2066>",
+    ]
+    summary = page.locator("#test-summary")
+    assert summary.text_content() == "show-nickname: pass<U+200B>"
+    assert summary.locator("mark").all_text_contents() == ["<U+200B>"]
+    warning = page.locator("#hidden-characters")
+    expect(warning).to_contain_text("5 characters that can reorder or hide text")
+    warning_box, diff_box = warning.bounding_box(), diff.bounding_box()
+    assert warning_box is not None and diff_box is not None
+    assert warning_box["y"] < diff_box["y"]

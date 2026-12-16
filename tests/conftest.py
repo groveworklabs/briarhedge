@@ -299,6 +299,7 @@ def pending_review(
     operation_id: str = "op-0001",
     requested: str = "0 seconds",
     expires: str = "10 minutes",
+    test_summary: str = "show-nickname: pass",
 ) -> str:
     """A review, opened `requested` ago and expiring `expires` after that, of a
     publish_preview whose stored diff is `patch`."""
@@ -319,7 +320,7 @@ def pending_review(
     )
     database.execute(
         insert(stored_copies).values(
-            action_record_id=record_id, patch=patch, test_summary="show-nickname: pass"
+            action_record_id=record_id, patch=patch, test_summary=test_summary
         )
     )
     database.execute(
