@@ -20,6 +20,7 @@ from conftest import (
     configuration,
     fake_opa,
     recorded,
+    replaced_policy,
     revision,
     runs,
     serving,
@@ -27,6 +28,7 @@ from conftest import (
 from sqlalchemy import Connection, text
 from starlette.applications import Starlette
 
+from briarhedge import decision_log
 from briarhedge.calls import REASONS
 from briarhedge.messages import read_preview_request
 
@@ -448,9 +450,8 @@ async def test_the_gateway_itself_dispatches_only_the_approved_action(
         await attempt("fail", allowing)
     # The real policy allows it, but the approved action ran in demo.
     await attempt("pass", real_opa, agent_a={"parcel-desk": "sandbox"})
-    # Under another revision, or after the expiry, nothing is dispatched.
-    async with fake_opa("allow", "approved", "another-revision") as other:
-        await attempt("pass", other)
+    # After the expiry, or under another revision, nothing is dispatched: a
+    # new review opens instead.
     database.execute(
         text(
             "UPDATE review_requests SET requested_at = now() - interval '2 hours',"
@@ -459,15 +460,18 @@ async def test_the_gateway_itself_dispatches_only_the_approved_action(
     )
     async with fake_opa("allow", "approved", approved_revision) as allowing:
         await attempt("pass", allowing)
+    decide(database, answers[-1].structured_content["answer"]["review_id"])
+    async with fake_opa("allow", "approved", "another-revision") as other:
+        await attempt("pass", other)
 
-    assert [result.is_error for result in answers] == [False, False, False, True, False]
-    assert "policy-revision-changed not built yet" in answers[3].content[0].text
+    assert [result.is_error for result in answers] == [False] * 5
     assert reasons(database) == [
         "review-required",
         "stale-digests",
         "verdict-fail",
         "stale-digests",
         "review-expired",
+        "policy-revision-changed",
     ]
     assert rows(database, "previews") == []
 
@@ -665,3 +669,49 @@ async def test_after_its_deadline_changed_digests_are_denied_as_stale(
     assert (denied["decision"], denied["reason"]) == ("deny", REASONS["stale-digests"])
     assert len(rows(database, "review_requests")) == 1
     assert rows(database, "previews") == []
+
+
+async def test_a_new_policy_revision_voids_the_approval_and_opens_a_new_review(
+    connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
+) -> None:
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        first = answered(await publish(app, "agent-a"))
+        decide(database, first["review_id"])
+        async with replaced_policy(connections, tmp_path) as replaced:
+            renewed = answered(await publish(app, "agent-a"))
+            # Nothing was consumed: the approval was void.
+            assert rows(database, "previews") == []
+            approval_id = decide(database, renewed["review_id"])
+            dispatched = answered(await publish(app, "agent-a"))
+
+    assert first["policy_revision"] != replaced
+    assert (renewed["decision"], renewed["reason"], renewed["policy_revision"]) == (
+        "review",
+        REASONS["policy-revision-changed"],
+        replaced,
+    )
+    assert renewed["review_id"] != first["review_id"]
+    assert renewed["patch_digest"] == first["patch_digest"]
+    old, new = sorted(
+        rows(database, "review_requests"), key=lambda r: r["requested_at"]
+    )
+    assert (old["policy_revision"], new["policy_revision"]) == (
+        first["policy_revision"],
+        replaced,
+    )
+    assert old["operation_id"] == new["operation_id"] == OPERATION
+    # The new review, approved under the new revision, dispatches.
+    [preview] = rows(database, "previews")
+    assert preview["approval_id"] == approval_id
+    assert dispatched["preview_id"] == str(preview["preview_id"])
+    # The decision log shows both revisions.
+    log = [
+        (line.reason, line.policy_revision)
+        for line in await decision_log.lines(connections[0])
+        if isinstance(line, decision_log.Decision)
+    ]
+    assert log == [
+        ("review-required", first["policy_revision"]),
+        ("policy-revision-changed", replaced),
+        ("approved", replaced),
+    ]

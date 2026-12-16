@@ -13,9 +13,10 @@ checks OPA's answer itself, and acts:
 
 - a review opens only on a pass, and stores the checked patch and test summary
   beside its action record; a repeated call while it is pending returns it;
-- at its expiry a review, approved or not, is void: it closes, its approval
-  unused, and the call opens a new review for the same operation, on a pass
-  with the operation's digests;
+- at its expiry a review, approved or not, is void, and so is an approval
+  given under another policy revision than OPA now reports: the review closes,
+  its approval unused, and the call opens a new review for the same operation,
+  under the current revision, on a pass with the operation's digests;
 - an approved operation is dispatched only on a fresh pass for the very action
   record approved, under the approved policy revision, before the expiry
   (invariants 2 and 3): the preview that references the approval is inserted,
@@ -149,11 +150,6 @@ class Blocked(Exception):
         self.decision_id = decision_id
 
 
-class NotBuilt(Exception):
-    """shortcut: an outcome a later sub-issue acts on (a new policy revision,
-    #18); nothing is recorded."""
-
-
 def database(url: str | URL) -> AsyncEngine:
     """An engine that acts as the gateway's role on every connection, whatever
     the login, so the gateway holds only that role's privileges."""
@@ -241,15 +237,17 @@ async def publish_preview(
         outcome = await _guard(
             connection, outcome, record, checked, operation, review, now
         )
-        if outcome.reason == "policy-revision-changed":
-            raise NotBuilt(f"publish_preview: {outcome.reason} not built yet")
         record_id, decision_id = await _write(connection, record, outcome)
         answer: dict[str, Any] = {}
         acted = (outcome.outcome, outcome.reason)
-        if acted in {("review", "review-required"), ("review", "review-expired")}:
+        if acted in {
+            ("review", "review-required"),
+            ("review", "review-expired"),
+            ("review", "policy-revision-changed"),
+        }:
             assert checked is not None and environment is not None
             if review is not None:
-                # It expired: it closes, its approval unused.
+                # It is void: it closes, its approval unused.
                 await connection.execute(
                     update(review_requests)
                     .where(review_requests.c.review_id == review.review_id)

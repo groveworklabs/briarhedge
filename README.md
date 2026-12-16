@@ -55,6 +55,8 @@ It checks every outcome, fails on any other, then prints the preview listing and
 
 Both services answer only on 127.0.0.1, and the gateway accepts only a loopback `Host`.
 
+**A new policy takes effect while the stack runs.** OPA watches its bundle file, so copying a bundle over it, built from `policy/` with `opa build --revision` as the `Dockerfile`'s `bundle` stage builds it, makes the next decision report the new revision: `docker compose cp bundle.tar.gz opa:/bundle.tar.gz`. An approval given under the previous revision is then void, and the agent's next call opens a new review.
+
 ## Capabilities (`v1.0.0` scope)
 
 Working in the `v0.1.0` demo, apart from policy replay and the governance case export:
