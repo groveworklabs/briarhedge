@@ -18,6 +18,7 @@ from conftest import (
     as_role,
     call,
     configuration,
+    fake_opa,
     recorded,
     revision,
     runs,
@@ -293,33 +294,23 @@ async def test_without_a_policy_answer_the_request_is_blocked_and_holds_nothing(
     assert nothing_held(database)
 
 
-def fake_opa(outcome: str, reason: str, revision: str) -> httpx.AsyncClient:
-    """An OPA whose policy gives every publish this decision, whatever the facts."""
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200,
-            json={
-                "result": {"outcome": outcome, "reason": reason},
-                "provenance": {"bundles": {"briarhedge": {"revision": revision}}},
-            },
-        )
-
-    return httpx.AsyncClient(
-        transport=httpx.MockTransport(answer), base_url="http://opa"
-    )
-
-
 async def test_the_gateway_itself_opens_no_review_without_a_current_pass(
     connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
 ) -> None:
     engine, _, runners = connections
     reasons = []
-    async with fake_opa("review", "review-required", "permissive") as opa:
-        for checker in ["fail", "pass", "other-pass"]:
-            config = configuration(tmp_path, uv_cache, checker=checker)
-            async with serving(config, (engine, opa, runners)) as app:
-                reasons.append(answered(await publish(app, "agent-a"))["reason"])
+    # A policy that never looks at the evidence, answering as fits the review.
+    for checker, reason in [
+        ("fail", "review-required"),
+        ("pass", "review-required"),
+        ("other-pass", "review-pending"),
+    ]:
+        config = configuration(tmp_path, uv_cache, checker=checker)
+        async with (
+            fake_opa("review", reason, "permissive") as opa,
+            serving(config, (engine, opa, runners)) as app,
+        ):
+            reasons.append(answered(await publish(app, "agent-a"))["reason"])
 
     assert reasons == [
         REASONS["verdict-fail"],
@@ -479,3 +470,97 @@ async def test_the_gateway_itself_dispatches_only_the_approved_action(
         "stale-digests",
     ]
     assert rows(database, "previews") == []
+
+
+# Answers no policy should give in each state: the outcome and the reason
+# disagree, the reason is unknown, or the answer does not fit the facts the
+# gateway gave. Each blocks as an operational error before anything is written.
+UNFIT_FOR_AN_APPROVED_REVIEW = [
+    ("deny", "approved"),
+    ("review", "approved"),
+    ("allow", "review-required"),
+    ("allow", "review-pending"),
+    ("allow", "declared"),
+    ("allow", "completed"),
+    ("review", "review-required"),
+    ("review", "policy-revision-changed"),
+    ("allow", "no-such-reason"),
+    ("deny", "no-such-reason"),
+]
+UNFIT_FOR_A_NEW_OPERATION = [
+    ("allow", "review-required"),
+    ("allow", "approved"),
+    ("review", "approved"),
+    ("deny", "approved"),
+    ("allow", "completed"),
+    ("review", "review-pending"),
+    ("review", "review-expired"),
+    ("review", "no-such-reason"),
+]
+
+
+@pytest.mark.parametrize(("outcome", "reason"), UNFIT_FOR_AN_APPROVED_REVIEW)
+async def test_an_unfit_answer_blocks_an_approved_dispatch_and_keeps_the_approval(
+    connections: Connections,
+    database: Connection,
+    tmp_path: Path,
+    uv_cache: str,
+    outcome: str,
+    reason: str,
+) -> None:
+    engine, _, runners = connections
+    config = configuration(tmp_path, uv_cache)
+    async with serving(config, connections) as app:
+        review = answered(await publish(app, "agent-a"))
+    decide(database, review["review_id"])
+    async with (
+        fake_opa(outcome, reason, review["policy_revision"]) as opa,
+        serving(config, (engine, opa, runners)) as app,
+    ):
+        blocked = await publish(app, "agent-a")
+
+    [_, error] = recorded(database)
+    assert blocked.is_error
+    assert f"blocked: policy-malformed (decision {error['decision_id']})" in (
+        blocked.content[0].text
+    )
+    assert (error["outcome"], error["reason"], error["policy_revision"]) == (
+        "error",
+        "policy-malformed",
+        review["policy_revision"],
+    )
+    # Nothing but the error was written, and the approval is still there.
+    assert rows(database, "previews") == []
+    assert len(rows(database, "review_requests")) == 1
+    assert len(rows(database, "stored_copies")) == 1
+    async with serving(config, connections) as app:
+        dispatched = answered(await publish(app, "agent-a"))
+    [preview] = rows(database, "previews")
+    assert dispatched["preview_id"] == str(preview["preview_id"])
+
+
+@pytest.mark.parametrize(("outcome", "reason"), UNFIT_FOR_A_NEW_OPERATION)
+async def test_an_unfit_answer_blocks_a_failing_patch_and_holds_nothing(
+    connections: Connections,
+    database: Connection,
+    tmp_path: Path,
+    uv_cache: str,
+    outcome: str,
+    reason: str,
+) -> None:
+    engine, _, runners = connections
+    config = configuration(tmp_path, uv_cache, checker="fail")
+    async with (
+        fake_opa(outcome, reason, "permissive") as opa,
+        serving(config, (engine, opa, runners)) as app,
+    ):
+        blocked = await publish(app, "agent-a")
+
+    assert blocked.is_error
+    [error] = recorded(database)
+    assert (error["outcome"], error["reason"], error["policy_revision"]) == (
+        "error",
+        "policy-malformed",
+        "permissive",
+    )
+    assert nothing_held(database)

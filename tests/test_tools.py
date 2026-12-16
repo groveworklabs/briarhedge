@@ -13,6 +13,7 @@ from conftest import (
     Connections,
     call,
     configuration,
+    fake_opa,
     recorded,
     revision,
     runs,
@@ -208,3 +209,42 @@ async def test_the_gateway_acts_as_its_own_role(connections: Connections) -> Non
         role = await connection.scalar(text("SELECT current_user"))
 
     assert role == "briarhedge_gateway"
+
+
+@pytest.mark.parametrize("tool", ["read_receipt", "check_patch"])
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        ("allow", "approved"),
+        ("allow", "completed"),
+        ("review", "review-required"),
+        ("deny", "declared"),
+        ("allow", "no-such-reason"),
+    ],
+)
+async def test_an_answer_the_tool_does_not_act_on_blocks_without_the_checker(
+    connections: Connections,
+    database: Connection,
+    tmp_path: Path,
+    uv_cache: str,
+    tool: str,
+    outcome: str,
+    reason: str,
+) -> None:
+    engine, _, runners = connections
+    receipt = [sys.executable, SCRIPTED, "pass"]
+    config = configuration(tmp_path, uv_cache, receipt=receipt)
+    async with (
+        fake_opa(outcome, reason, "permissive") as opa,
+        serving(config, (engine, opa, runners)) as app,
+    ):
+        result = await call(app, "agent-a", tool, "parcel-desk")
+
+    assert result.is_error
+    assert runs(tmp_path) == []
+    [row] = recorded(database)
+    assert (row["outcome"], row["reason"], row["policy_revision"]) == (
+        "error",
+        "policy-malformed",
+        "permissive",
+    )

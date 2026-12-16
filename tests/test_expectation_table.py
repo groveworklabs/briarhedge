@@ -6,7 +6,10 @@ expectations/README.md explains each column and value.
 """
 
 import csv
+import importlib.util
 from pathlib import Path
+
+from briarhedge.calls import acts_on
 
 TABLE = Path(__file__).parent.parent / "expectations" / "decision-table.csv"
 COLUMNS = [
@@ -143,3 +146,21 @@ def test_every_tool_principal_environment_and_evidence_state_has_rows() -> None:
 
 def test_every_brief_row_maps_to_a_row() -> None:
     assert {int(row["brief_row"]) for row in ROWS if row["brief_row"]} == set(BRIEF)
+
+
+def test_the_gateway_acts_on_every_answer_the_table_expects_from_opa() -> None:
+    # The facts the gateway gives OPA, as `make policy-test` builds them.
+    spec = importlib.util.spec_from_file_location(
+        "opa_tests", TABLE.with_name("opa_tests.py")
+    )
+    assert spec is not None and spec.loader is not None
+    opa_tests = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(opa_tests)
+
+    unacted = [
+        row["id"]
+        for row in ROWS
+        if opa_tests.decided_by_opa(row)
+        and not acts_on(opa_tests.policy_input(row), row["decision"], row["reason"])
+    ]
+    assert unacted == []

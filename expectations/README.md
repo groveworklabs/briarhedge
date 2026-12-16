@@ -76,6 +76,7 @@ The decisions rest on the trust assumptions in [`SECURITY.md`](../SECURITY.md#tr
 | `verdict-fail`, `verdict-stale`, `verdict-missing`, `verdict-inconclusive`, `verdict-unrecognised` | deny | There is no current pass; the code names the verdict. |
 | `checker-malformed`, `checker-unavailable` | error | The checker's answer could not be read, or never came. |
 | `policy-unavailable` | error | OPA's answer held no decision, or never came. No row reaches it: the gateway records it when OPA fails. |
+| `policy-malformed` | error | OPA's outcome and reason disagree with each other, with the tool or with the facts the gateway gave, or the reason is not in this table. No row reaches it: the gateway records it, with the revision OPA reported, and writes nothing else. |
 
 ### Effects
 

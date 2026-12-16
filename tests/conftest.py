@@ -261,6 +261,23 @@ def runs(tmp_path: Path) -> list[str]:
     ]
 
 
+def fake_opa(outcome: str, reason: str, revision: str) -> httpx.AsyncClient:
+    """An OPA whose policy gives every call this decision, whatever the facts."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "result": {"outcome": outcome, "reason": reason},
+                "provenance": {"bundles": {"briarhedge": {"revision": revision}}},
+            },
+        )
+
+    return httpx.AsyncClient(
+        transport=httpx.MockTransport(answer), base_url="http://opa"
+    )
+
+
 # The review service: a reviewer password, and pending reviews as the gateway
 # leaves them.
 
