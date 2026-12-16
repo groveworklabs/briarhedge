@@ -1,21 +1,31 @@
 # Briarhedge's services (ADR-0001). Only the gateway and the review service
 # publish ports, both on 127.0.0.1. The test profile alone publishes PostgreSQL
-# and OPA, on 127.0.0.1, for the tests; the tools profile holds make's policy tools.
+# and OPA, on 127.0.0.1, for the tests; the tools profile holds make's policy
+# tools; the demo profile runs the scripted demo (make demo).
+#
+# Credentials are disposable and never on the host: `credentials` makes each
+# one once, as a file in a volume of its own, and only the services that need a
+# credential mount its volume. `docker compose down --volumes` discards them.
 name: briarhedge
 
 x-briarhedge: &briarhedge
   build: .
   image: briarhedge:dev
 
+x-checker-runner: &checker-runner-image
+  build:
+    context: .
+    target: checker-runner
+  image: briarhedge-checker-runner:dev
+
 x-postgres: &postgres
   image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
-  environment:
-    # Read from .env; PostgreSQL refuses to start while it is empty.
-    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
   healthcheck:
     test: [CMD, pg_isready, --username, postgres]
     interval: 2s
     retries: 30
+  # In memory: every start of PostgreSQL is an empty database.
+  tmpfs: [/var/lib/postgresql]
 
 x-opa: &opa
   build:
@@ -28,11 +38,54 @@ x-health: &health
   interval: 2s
   retries: 30
 
+x-setup-done: &setup-done
+  setup: {condition: service_completed_successfully}
+
 services:
+  # Makes each missing credential, as root because the volumes start empty.
+  credentials:
+    <<: *briarhedge
+    command: [credentials]
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - secrets-postgres:/run/briarhedge/postgres
+      - secrets-gateway:/run/briarhedge/gateway
+      - secrets-review:/run/briarhedge/review
+      - secrets-demo:/run/briarhedge/demo
+
   postgres:
     <<: *postgres
-    volumes: [postgres:/var/lib/postgresql]
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/briarhedge/postgres/password
+    volumes: ["secrets-postgres:/run/briarhedge/postgres:ro"]
     networks: [gateway-db, review-db]
+    depends_on:
+      credentials: {condition: service_completed_successfully}
+
+  # Migrates as the owner, gives the two service roles their logins, and
+  # writes the configuration, holding only hashes, from the example.
+  setup:
+    <<: *briarhedge
+    command:
+      - setup
+      - --example
+      - /etc/briarhedge-example/briarhedge.toml
+      - --output
+      - /etc/briarhedge/briarhedge.toml
+    environment:
+      BRIARHEDGE_DATABASE_URL: postgresql+psycopg://postgres@postgres/postgres
+      BRIARHEDGE_DATABASE_PASSWORD_FILE: /run/briarhedge/postgres/password
+    volumes:
+      - ./config/briarhedge.example.toml:/etc/briarhedge-example/briarhedge.toml:ro
+      - config:/etc/briarhedge
+      - secrets-postgres:/run/briarhedge/postgres:ro
+      - secrets-gateway:/run/briarhedge/gateway:ro
+      - secrets-review:/run/briarhedge/review:ro
+      - secrets-demo:/run/briarhedge/demo:ro
+    networks: [gateway-db]
+    depends_on:
+      postgres: {condition: service_healthy}
 
   opa:
     <<: *opa
@@ -40,16 +93,19 @@ services:
 
   gateway:
     <<: *briarhedge
-    # Placeholder hashes until the demo (#15) brings its own configuration.
     command: [gateway, --host, 0.0.0.0, --config, /etc/briarhedge/briarhedge.toml]
-    volumes: ["./config/briarhedge.example.toml:/etc/briarhedge/briarhedge.toml:ro"]
+    volumes:
+      - config:/etc/briarhedge:ro
+      - secrets-gateway:/run/briarhedge/gateway:ro
     environment:
       BRIARHEDGE_OPA_URL: http://opa:8181
-      # Its role has no login yet: the demo (#15) gives it one and runs the
-      # migrations, so until then a tool call fails on the database.
       BRIARHEDGE_DATABASE_URL: postgresql+psycopg://briarhedge_gateway@postgres/postgres
+      BRIARHEDGE_DATABASE_PASSWORD_FILE: /run/briarhedge/gateway/database_password
     ports: ["127.0.0.1:8400:8400"]
     networks: [gateway, gateway-db, gateway-opa, gateway-checker]
+    depends_on:
+      <<: *setup-done
+      opa: {condition: service_started}
     healthcheck:
       <<: *health
       test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8400/health')"]
@@ -57,38 +113,69 @@ services:
   review:
     <<: *briarhedge
     command: [review, --host, 0.0.0.0, --config, /etc/briarhedge/briarhedge.toml]
-    volumes: ["./config/briarhedge.example.toml:/etc/briarhedge/briarhedge.toml:ro"]
+    volumes:
+      - config:/etc/briarhedge:ro
+      - secrets-review:/run/briarhedge/review:ro
     environment:
-      # Its role has no login yet: the demo (#15) gives it one.
       BRIARHEDGE_DATABASE_URL: postgresql+psycopg://briarhedge_review@postgres/postgres
+      BRIARHEDGE_DATABASE_PASSWORD_FILE: /run/briarhedge/review/database_password
     ports: ["127.0.0.1:8401:8401"]
     networks: [review, review-db]
+    depends_on: *setup-done
     healthcheck:
       <<: *health
       test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8401/health')"]
 
   # Runs code the agent wrote, so it shares a network with the gateway only,
-  # reads the checkouts read-only and writes only to its own /tmp.
+  # reads the checkouts read-only, writes only to its own /tmp, and mounts no
+  # credential.
   checker-runner:
-    <<: *briarhedge
-    build:
-      context: .
-      target: checker-runner
-    image: briarhedge-checker-runner:dev
+    <<: *checker-runner-image
     command: [checker-runner, --host, 0.0.0.0]
     read_only: true
     tmpfs: [/tmp]
-    volumes: ["./checkouts:/checkouts:ro"]
+    volumes: ["checkouts:/checkouts:ro"]
     networks: [gateway-checker]
     healthcheck:
       <<: *health
       test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8402/health')"]
 
+  # The scripted demo: the agent, through the gateway, and the reviewer,
+  # through the review page. It writes the agent's checkout and reaches only
+  # the two published services.
+  demo:
+    <<: *checker-runner-image
+    profiles: [demo]
+    command: [demo]
+    volumes:
+      - checkouts:/checkouts
+      - secrets-demo:/run/briarhedge/demo:ro
+    networks: [gateway, review]
+    depends_on:
+      gateway: {condition: service_healthy}
+      review: {condition: service_healthy}
+      checker-runner: {condition: service_healthy}
+
+  # Prints the decision log once the demo has passed.
+  decision-log:
+    <<: *briarhedge
+    profiles: [demo]
+    command: [decision-log]
+    environment:
+      BRIARHEDGE_DATABASE_URL: postgresql+psycopg://briarhedge_gateway@postgres/postgres
+      BRIARHEDGE_DATABASE_PASSWORD_FILE: /run/briarhedge/gateway/database_password
+    volumes: ["secrets-gateway:/run/briarhedge/gateway:ro"]
+    networks: [gateway-db]
+    depends_on:
+      demo: {condition: service_completed_successfully}
+
   postgres-test:
     <<: *postgres
     profiles: [test]
+    environment:
+      # Read from .env; PostgreSQL refuses to start while it is empty.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     ports: ["127.0.0.1:55432:5432"]
-    tmpfs: [/var/lib/postgresql]
 
   opa-test:
     <<: *opa
@@ -124,4 +211,9 @@ networks:
   gateway-checker: {internal: true}
 
 volumes:
-  postgres: {}
+  config: {}
+  checkouts: {}
+  secrets-postgres: {}
+  secrets-gateway: {}
+  secrets-review: {}
+  secrets-demo: {}

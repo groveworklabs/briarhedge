@@ -1,7 +1,9 @@
 # Example Briarhedge configuration, reviewed like code. Credentials appear only
 # as hashes (AGENTS.md invariant 12), and these placeholders are the hash of no
 # credential: replace every one. It declares the configuration that
-# expectations/README.md assumes.
+# expectations/README.md assumes. The Compose stack's setup service writes its
+# configuration from this file, with the hashes of agent-a's token and of the
+# reviewer's password, both generated for the stack.
 
 # Each agent, by principal: the SHA-256 of its bearer token, in hex, and for each
 # project it may call, the environment its calls run in. A project it does not

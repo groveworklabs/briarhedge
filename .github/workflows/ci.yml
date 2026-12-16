@@ -83,21 +83,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Generate a disposable database password
-        # Masked first: values in GITHUB_ENV are printed in later steps' logs.
-        run: |
-          password="$(openssl rand -hex 32)"
-          echo "::add-mask::$password"
-          echo "POSTGRES_PASSWORD=$password" >> "$GITHUB_ENV"
       - run: make build
-      - name: Start the services and reach the two published ones
+      # The stack generates its own credentials, so this job needs none.
+      - name: Run the demo on a fresh database
+        run: make demo
+      - name: Reach the two published services
         run: |
-          docker compose up --detach --wait
           curl --fail --silent --show-error http://127.0.0.1:8400/health
           curl --fail --silent --show-error http://127.0.0.1:8401/health
       - name: Show the services' logs
         if: failure()
-        run: docker compose logs
+        run: docker compose --profile demo logs
 
   audit:
     name: Audit

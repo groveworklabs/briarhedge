@@ -65,7 +65,7 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
   - `make build`: the policy bundle, inside the OPA image, and the Briarhedge image;
   - `make audit`: pip-audit over `uv export --locked`.
 
-  `make format` rewrites Python and Rego in place. `docker compose up` runs the five services; `make test` starts the test profile's PostgreSQL and OPA on loopback itself.
+  `make format` rewrites Python and Rego in place. `docker compose up` runs the five services, after the one-shot `credentials` and `setup` services make the stack's credentials, migrate and write its configuration; `make demo` runs the scripted demo. `make test` starts the test profile's PostgreSQL and OPA on loopback itself.
 - **CodeQL** analyses the Python code and the workflows. It has no Rego support, so `opa check --strict` and Regal stand in for it on `policy/`.
 
 ## 4. Git, Branch and Pull Request Workflow

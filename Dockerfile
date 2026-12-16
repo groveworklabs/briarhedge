@@ -78,11 +78,15 @@ COPY --from=uv /uv /usr/local/bin/uv
 COPY --from=parcel-desk /parcel-desk /opt/parcel-desk
 COPY --from=wheels /wheels /opt/wheels
 COPY --from=build /app /app
+# The checkouts volume takes this directory's owner when first mounted.
+RUN mkdir /checkouts && chown 10001:10001 /checkouts
 USER 10001:10001
 ENTRYPOINT ["/app/bin/briarhedge"]
 
-# The gateway and the review service, by subcommand.
+# The gateway, the review service and the stack's setup, by subcommand.
 FROM python AS app
 COPY --from=build /app /app
+# The configuration volume takes this directory's owner when first mounted.
+RUN mkdir /etc/briarhedge && chown 10001:10001 /etc/briarhedge
 USER 10001:10001
 ENTRYPOINT ["/app/bin/briarhedge"]

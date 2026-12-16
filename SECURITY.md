@@ -24,7 +24,8 @@ You can expect an initial acknowledgment within **48 hours** and a remediation t
 Briarhedge's guarantees hold only under these assumptions:
 
 - **Local identities.** An agent is whoever presents one of the bearer tokens in reviewed configuration, and the reviewer is whoever signs in to the one configured reviewer account. There is no identity provider, and tokens do not expire or rotate; configuration holds only their hashes.
-- **Loopback only.** Every service runs on one machine, and only the gateway and the review service are reachable, on 127.0.0.1. Anyone who can run code as the operator on that machine can reach both, and can read `.env`.
+- **Loopback only.** Every service runs on one machine, and only the gateway and the review service are reachable, on 127.0.0.1. Anyone who can run code as the operator on that machine can reach both, can read `.env` (the test database's password), and can read the stack's credentials through Docker.
+- **Disposable credentials.** The Compose stack generates its database passwords, the agent token and the reviewer password on its first start. It keeps each in a Docker volume that only the services needing it mount, never in an environment variable or on the host's disk, and its configuration holds only hashes. The checker runner mounts none.
 - **One person on both sides makes a confirmation.** When the person who runs the agent also holds the reviewer account, a review confirms their own request; it is not a two-person control.
 
 ## Core Security Invariants in Scope
