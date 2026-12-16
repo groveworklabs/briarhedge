@@ -3,6 +3,7 @@
 A verdict (pass, fail, stale, missing, inconclusive, or any other word) prints
 that answer, and adds a line to the file `runs` in the checkout, so a test can
 count the runs. The other behaviours: other-pass (a pass for another patch),
+planted and planted-receipt (a pass and a receipt holding PLANTED),
 wrong-digest, garbage, crash, hang, flood, environment (prints what the runner
 gave it) and slow (prints when it ran).
 Uses the standard library only, because the runner gives it no environment.
@@ -15,8 +16,18 @@ import subprocess
 import sys
 import time
 
+# Markers planted in a patch, test output and a receipt, standing for content a
+# log must never hold. They are made up and grant nothing.
+PLANTED = [
+    "+PLANTED-PATCH-5f1c\n",
+    "FAILED test_marker: PLANTED-OUTPUT-9b2e",
+    "Receipt for PLANTED-RECEIPT-41d7",
+]
 
-def answer(verdict: str, digest_of: str | None = None, patch: str = "") -> str:
+
+def answer(
+    verdict: str, digest_of: str | None = None, patch: str = "", summary: str = ""
+) -> str:
     patch = patch or f"patch for {verdict}\n"
     digest = hashlib.sha256((digest_of or patch).encode()).hexdigest()
     return json.dumps(
@@ -26,7 +37,7 @@ def answer(verdict: str, digest_of: str | None = None, patch: str = "") -> str:
             "patch": patch,
             "patch_digest": f"sha256:{digest}",
             "evidence_digest": "sha256:" + "e" * 64,
-            "test_summary": f"scripted {verdict}",
+            "test_summary": summary or f"scripted {verdict}",
         }
     )
 
@@ -36,6 +47,10 @@ def main(behaviour: str) -> None:
         print(answer("pass", digest_of="another patch"))
     elif behaviour == "other-pass":
         print(answer("pass", patch="another patch\n"))
+    elif behaviour == "planted":
+        print(answer("pass", patch=PLANTED[0], summary=PLANTED[1]))
+    elif behaviour == "planted-receipt":
+        print(PLANTED[2])
     elif behaviour == "garbage":
         print("not a checker response")
     elif behaviour == "crash":
