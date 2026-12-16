@@ -14,8 +14,16 @@
 <dt>Evidence digest</dt><dd><code>{{ review.evidence_digest }}</code></dd>
 </dl>
 {% set hidden = (review.test_summary | hidden) + (review.patch | hidden) %}
+{% set non_ascii = (review.test_summary | non_ascii) + (review.patch | non_ascii) %}
+{% if hidden or non_ascii %}
+<div id="hidden-characters" role="alert">
 {% if hidden %}
-<p id="hidden-characters" role="alert"><strong>Warning:</strong> the test summary and diff hold {{ hidden }} character{{ "s" if hidden != 1 }} that can reorder or hide text. Each is shown highlighted as its code point, such as &lt;U+202E&gt;, and the text is drawn in the order it is stored. Your approval covers the characters themselves.</p>
+<p><strong>Warning:</strong> the test summary and diff hold {{ hidden }} character{{ "s" if hidden != 1 }} that can reorder or hide text. Each is shown highlighted as its code point, such as &lt;U+202E&gt;, and the text is drawn in the order it is stored. Your approval covers the characters themselves.</p>
+{% endif %}
+{% if non_ascii %}
+<p><strong>Warning:</strong> the test summary and diff hold {{ non_ascii }} character{{ "s" if non_ascii != 1 }} outside ASCII, drawn as themselves. A letter from another alphabet can look exactly like a Latin one, so text that reads the same may compare or run differently.</p>
+{% endif %}
+</div>
 {% endif %}
 <h2>Test summary</h2>
 <pre id="test-summary"><bdo dir="ltr">{{ review.test_summary | marked }}</bdo></pre>

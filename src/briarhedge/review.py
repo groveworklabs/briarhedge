@@ -17,7 +17,8 @@ The diff is text the agent wrote, so every response carries a Content Security
 Policy with script-src 'none', and the templates escape everything. The diff and
 the test summary are drawn in the order they are stored, and each character that
 could reorder or hide text is shown as its code point under a warning (marked),
-so the reviewer reads the characters the approval binds. Every
+so the reviewer reads the characters the approval binds; a second warning
+counts the other characters outside ASCII, which may look like others. Every
 request must name a loopback Host, and a loopback Origin when it names one. The
 session cookie is signed, HttpOnly and SameSite=Strict, and every form carries
 the session's CSRF token.
@@ -151,6 +152,12 @@ def hidden(text: str) -> int:
     return sum(map(_hides, UNUSUAL.findall(text)))
 
 
+def non_ascii(text: str) -> int:
+    """How many characters outside ASCII the text draws as themselves: a letter
+    from another alphabet can look exactly like a Latin one."""
+    return sum(not _hides(character) for character in UNUSUAL.findall(text))
+
+
 def _utc(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
@@ -197,6 +204,7 @@ def app(config: Config, engine: AsyncEngine) -> FastAPI:
     environment.filters["utc"] = _utc
     environment.filters["marked"] = marked
     environment.filters["hidden"] = hidden
+    environment.filters["non_ascii"] = non_ascii
     pages = Jinja2Templates(env=environment)
 
     @asynccontextmanager
