@@ -2,7 +2,7 @@
 
 Policy and human approval for a coding agent's MCP tool calls.
 
-> **Status:** pre-release. The first phase, `v0.1.0`, runs as a standalone demo on your machine (see [Run the demo](#run-the-demo)). Expiry, concurrency, policy replay and the integration with Latticevine and Twinseed come in later phases.
+> **Status:** pre-release. Phase `v0.2.0` runs as a standalone demo on your machine (see [Run the demo](#run-the-demo)), with review expiry, policy changes during a review, concurrent and lost-response retries, failure handling and restarts. Policy replay and the integration with Latticevine and Twinseed come in later phases.
 
 ## Why Briarhedge?
 
@@ -59,7 +59,7 @@ Both services answer only on 127.0.0.1, and the gateway accepts only a loopback 
 
 ## Capabilities (`v1.0.0` scope)
 
-Working in the `v0.1.0` demo, apart from policy replay and the governance case export:
+Working in the `v0.2.0` demo, apart from policy replay and the governance case export:
 
 - **Three MCP tools** on a pinned copy of the shared Parcel Desk application: `read_receipt`, `check_patch` and `publish_preview`, each authenticated and decided by policy.
 - **Evidence the gateway fetches itself** from a configured checker; the agent names a project and an operation, never a digest, verdict, diff or path.
