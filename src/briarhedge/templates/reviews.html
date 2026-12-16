@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block main %}
+<h1>Pending reviews</h1>
+{% if reviews %}
+<table>
+<thead>
+<tr><th>Review</th><th>Operation</th><th>Agent</th><th>Project</th><th>Environment</th><th>Patch digest</th><th>Expires</th></tr>
+</thead>
+<tbody>
+{% for review in reviews %}
+<tr>
+<td><a href="/reviews/{{ review.review_id }}">{{ review.review_id }}</a></td>
+<td>{{ review.operation_id }}</td>
+<td>{{ review.principal }}</td>
+<td>{{ review.project }}</td>
+<td>{{ review.environment }}</td>
+<td><code>{{ review.patch_digest }}</code></td>
+<td>{{ review.expires_at | utc }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% else %}
+<p>No review is pending.</p>
+{% endif %}
+{% endblock %}

@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,17 @@ from alembic import command
 from alembic.config import Config as Alembic
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
-from sqlalchemy import Connection, create_engine, make_url, text
+from sqlalchemy import Connection, create_engine, func, insert, make_url, text
 from starlette.applications import Starlette
 
-from briarhedge import calls, gateway, policy, runner
+from briarhedge import calls, gateway, policy, review, runner
 from briarhedge.config import Config
+from briarhedge.tables import (
+    action_records,
+    operations,
+    review_requests,
+    stored_copies,
+)
 
 PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 RUNNER = "http://checker-runner:8402"
@@ -121,7 +128,10 @@ def database_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 @pytest.fixture
 def database(database_url: str) -> Iterator[Connection]:
     """A connection, in autocommit, to a database at the newest revision."""
-    command.upgrade(alembic(), "head")
+    # In a thread of its own: Alembic's env.py runs its own event loop, and
+    # Playwright's fixtures may already run one in this thread.
+    with ThreadPoolExecutor(1) as migrating:
+        migrating.submit(command.upgrade, alembic(), "head").result()
     engine = create_engine(database_url, isolation_level="AUTOCOMMIT")
     try:
         with engine.connect() as connection:
@@ -249,3 +259,72 @@ def runs(tmp_path: Path) -> list[str]:
         if (tmp_path / name / "runs").exists()
         for line in (tmp_path / name / "runs").read_text().splitlines()
     ]
+
+
+# The review service: a reviewer password, and pending reviews as the gateway
+# leaves them.
+
+REVIEWER_PASSWORD = "correct horse battery staple"
+
+
+@pytest.fixture
+def reviewer_config(reviewed: dict[str, Any]) -> Config:
+    """The `reviewed` configuration with a real hash of REVIEWER_PASSWORD."""
+    hashed = review.scrypt_hash(REVIEWER_PASSWORD, n=2**14)
+    reviewed["reviewer"]["password_scrypt"] = hashed
+    return Config.model_validate(reviewed)
+
+
+def pending_review(
+    database: Connection,
+    patch: str = "diff --git a/receipt b/receipt\n",
+    operation_id: str = "op-0001",
+    requested: str = "0 seconds",
+    expires: str = "10 minutes",
+) -> str:
+    """A review, opened `requested` ago and expiring `expires` after that, of a
+    publish_preview whose stored diff is `patch`."""
+    digest = "sha256:" + hashlib.sha256(patch.encode()).hexdigest()
+    record_id = database.scalar(
+        insert(action_records)
+        .values(
+            principal="agent-a",
+            tool="publish_preview",
+            arguments={"project": "parcel-desk", "operation_id": operation_id},
+            project="parcel-desk",
+            environment="demo",
+            operation_id=operation_id,
+            patch_digest=digest,
+            evidence_digest="sha256:" + "e" * 64,
+        )
+        .returning(action_records.c.action_record_id)
+    )
+    database.execute(
+        insert(stored_copies).values(
+            action_record_id=record_id, patch=patch, test_summary="show-nickname: pass"
+        )
+    )
+    database.execute(
+        insert(operations).values(
+            operation_id=operation_id,
+            principal="agent-a",
+            project="parcel-desk",
+            environment="demo",
+            patch_digest=digest,
+            evidence_digest="sha256:" + "e" * 64,
+        )
+    )
+    opened = func.clock_timestamp() - text(f"interval '{requested}'")
+    return str(
+        database.scalar(
+            insert(review_requests)
+            .values(
+                operation_id=operation_id,
+                action_record_id=record_id,
+                policy_revision="policy-r1",
+                requested_at=opened,
+                expires_at=opened + text(f"interval '{expires}'"),
+            )
+            .returning(review_requests.c.review_id)
+        )
+    )

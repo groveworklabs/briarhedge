@@ -18,10 +18,16 @@ OPA := docker compose run --rm --build --quiet-build opa-cli
 REGAL := docker compose run --rm --build --quiet-build regal
 AUDIT := uv run pip-audit --require-hashes --disable-pip --progress-spinner off -r /dev/stdin
 
-.PHONY: setup lint format test test-services parcel-desk policy-test build audit
+.PHONY: setup browsers lint format test test-services parcel-desk policy-test build audit
 
 setup:
 	uv sync --locked
+	$(MAKE) browsers
+
+# Playwright's headless Chromium, kept inside the repository (gitignored).
+export PLAYWRIGHT_BROWSERS_PATH := $(CURDIR)/.playwright
+browsers:
+	uv run playwright install --only-shell chromium
 
 lint:
 	uv lock --check
@@ -40,7 +46,7 @@ format:
 
 # Runs against PostgreSQL and OPA from the Compose test profile.
 test: export BRIARHEDGE_DATABASE_URL = postgresql+psycopg://postgres:$(POSTGRES_PASSWORD)@127.0.0.1:55432/postgres
-test: test-services parcel-desk
+test: test-services parcel-desk browsers
 	uv run pytest
 	uv run python -m pytest .parcel-desk/contract/tests
 	uv run alembic upgrade head

@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Review {{ review.review_id }} · Briarhedge review{% endblock %}
+{% block main %}
+<h1>Review {{ review.review_id }}</h1>
+<dl>
+<dt>Operation</dt><dd>{{ review.operation_id }}</dd>
+<dt>Agent</dt><dd>{{ review.principal }}</dd>
+<dt>Project</dt><dd>{{ review.project }}</dd>
+<dt>Environment</dt><dd>{{ review.environment }}</dd>
+<dt>Requested</dt><dd>{{ review.requested_at | utc }}</dd>
+<dt>Expires</dt><dd>{{ review.expires_at | utc }}</dd>
+<dt>Policy revision</dt><dd><code>{{ review.policy_revision }}</code></dd>
+<dt>Patch digest</dt><dd><code>{{ review.patch_digest }}</code></dd>
+<dt>Evidence digest</dt><dd><code>{{ review.evidence_digest }}</code></dd>
+</dl>
+<h2>Test summary</h2>
+<pre id="test-summary">{{ review.test_summary }}</pre>
+<h2>Diff</h2>
+<pre id="diff">{{ review.patch }}</pre>
+<h2>Decision</h2>
+{% if review.approved is not none %}
+<p id="decision">{{ "Approved" if review.approved else "Rejected" }} by {{ review.decided_by }} at {{ review.decided_at | utc }}.</p>
+{% elif review.closed_at is not none %}
+<p id="decision">This review is closed.</p>
+{% elif review.expired %}
+<p id="decision">This review expired undecided.</p>
+{% else %}
+<p>Approving consents to this exact diff, its digests and this expiry. Nothing is published until the agent repeats its call and the gateway checks everything again.</p>
+<form method="post" action="/reviews/{{ review.review_id }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<p><button name="decision" value="approve">Approve</button> <button name="decision" value="reject">Reject</button></p>
+</form>
+{% endif %}
+{% endblock %}

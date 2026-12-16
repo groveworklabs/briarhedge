@@ -58,9 +58,9 @@ Each invariant keeps a guarantee in `docs/PRODUCT.md` true; the guarantee's numb
 - **Timeouts and resources:** every call to OPA, the checker runner and the checker command has a timeout, and a timeout blocks the action. Every database connection is released on every path, errors included, and none is held while the checker runs.
 - **Transactions:** use SQLAlchemy Core with explicit transactions; every write is a statement you can point to.
 - **MCP:** keep MCP SDK types in the one module that serves the endpoint, and pin the SDK's minor version.
-- **Verification before pushing:** the host needs only uv and Docker, which runs PostgreSQL, OPA and Regal. Copy `.env.example` to `.env` and set its password once, then run all five:
+- **Verification before pushing:** the host needs only uv and Docker, which runs PostgreSQL, OPA and Regal; `make browsers` downloads Playwright's headless Chromium into `.playwright/` inside the repository. Copy `.env.example` to `.env` and set its password once, then run all five:
   - `make lint`: `uv lock --check`, `ruff format --check`, `ruff check`, `mypy` (strict), zizmor, `opa fmt --fail`, `opa check --strict` with the capabilities file, and `regal lint`;
-  - `make test`: pytest (strict, warnings as errors), `parcel-desk`'s schema test from a clone of the pinned tag in `.parcel-desk/`, then `alembic upgrade head` and `alembic check`, against PostgreSQL and OPA from the Compose test profile;
+  - `make test`: pytest (strict, warnings as errors), including the review page's Playwright test, `parcel-desk`'s schema test from a clone of the pinned tag in `.parcel-desk/`, then `alembic upgrade head` and `alembic check`, against PostgreSQL and OPA from the Compose test profile;
   - `make policy-test`: `opa test --fail-on-empty` with a coverage threshold of 100%, over the policy's own tests and one case generated from each row of `expectations/decision-table.csv` that OPA decides;
   - `make build`: the policy bundle, inside the OPA image, and the Briarhedge image;
   - `make audit`: pip-audit over `uv export --locked`.

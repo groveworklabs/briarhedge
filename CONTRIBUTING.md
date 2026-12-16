@@ -146,10 +146,11 @@ The host needs [uv](https://docs.astral.sh/uv/) and Docker; Docker runs PostgreS
 
 | Command | What it does |
 | :--- | :--- |
-| `make setup` | Installs the locked dependencies into `.venv`. |
+| `make setup` | Installs the locked dependencies into `.venv`, and Playwright's headless Chromium into `.playwright/` (`make browsers`). |
+| `make browsers` | Installs Playwright's headless Chromium into `.playwright/`, inside the repository; CI also installs its system libraries. |
 | `make lint` | Checks the lock file, ruff formatting and lint, mypy (strict), the workflows with zizmor, and the Rego with `opa fmt`, `opa check --strict` and Regal. |
 | `make format` | Rewrites Python and Rego in place. |
-| `make test` | Starts PostgreSQL and OPA from the Compose test profile on loopback, clones the pinned `parcel-desk` tag (`make parcel-desk`), runs pytest and that tag's schema test, then `alembic upgrade head` and `alembic check`. |
+| `make test` | Starts PostgreSQL and OPA from the Compose test profile on loopback, clones the pinned `parcel-desk` tag (`make parcel-desk`), installs the browser (`make browsers`), runs pytest, the review page's Playwright test among it, and that tag's schema test, then `alembic upgrade head` and `alembic check`. |
 | `make parcel-desk` | Clones the pinned `parcel-desk` tag into `.parcel-desk/` and fails unless it is at the pinned commit with no local changes. |
 | `make policy-test` | Generates one `opa test` case per row of the expectation table that OPA decides, then runs them and the policy's own tests with `--fail-on-empty` and a coverage threshold of 100%. |
 | `make build` | Builds the policy bundle, inside the OPA image, and the Briarhedge image. |
