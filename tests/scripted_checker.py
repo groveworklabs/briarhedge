@@ -4,8 +4,9 @@ A verdict (pass, fail, stale, missing, inconclusive, or any other word) prints
 that answer, and adds a line to the file `runs` in the checkout (CHECKOUT), so a
 test can count the runs. The other behaviours: other-pass (a pass for another patch),
 planted and planted-receipt (a pass and a receipt holding PLANTED),
-wrong-digest, garbage, crash, hang, flood, environment (prints what the runner
-gave it) and slow (prints when it ran).
+wrong-digest, garbage, nul and surrogate (a pass whose patch holds U+0000, or a
+lone surrogate), crash, hang, flood, environment (prints what the runner gave
+it) and slow (prints when it ran).
 Uses the standard library only, because the runner gives it no environment.
 """
 
@@ -29,7 +30,9 @@ def answer(
     verdict: str, digest_of: str | None = None, patch: str = "", summary: str = ""
 ) -> str:
     patch = patch or f"patch for {verdict}\n"
-    digest = hashlib.sha256((digest_of or patch).encode()).hexdigest()
+    digest = hashlib.sha256(
+        (digest_of or patch).encode("utf-8", "surrogatepass")
+    ).hexdigest()
     return json.dumps(
         {
             "message": "checker_response/v1",
@@ -51,6 +54,10 @@ def main(behaviour: str) -> None:
         print(answer("pass", patch=PLANTED[0], summary=PLANTED[1]))
     elif behaviour == "planted-receipt":
         print(PLANTED[2])
+    elif behaviour == "nul":
+        print(answer("pass", patch="patch for pass\x00\n"))
+    elif behaviour == "surrogate":
+        print(answer("pass", patch="patch for pass \ud800\n"))
     elif behaviour == "garbage":
         print("not a checker response")
     elif behaviour == "crash":

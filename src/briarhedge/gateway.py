@@ -8,6 +8,10 @@ path or identity (AGENTS.md invariant 6). A project or operation ID outside the
 shape every record and the decision log carry (config.Name) is refused like a
 missing argument, before anything is asked or recorded. Requests must name a
 loopback Host, and an Origin, when present, must be loopback too.
+
+A call that fails in the database is blocked as "blocked: database-error". Its
+transaction rolled back, so nothing is recorded, and neither the answer nor the
+log carries the error's text.
 """
 
 from collections.abc import Awaitable
@@ -20,6 +24,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import AnyHttpUrl
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
@@ -72,6 +77,11 @@ def app(services: Services) -> Starlette:
             return await call
         except calls.Blocked as stopped:
             raise ToolError(str(stopped)) from None
+        except SQLAlchemyError:
+            # Its transaction rolled back, so nothing is recorded. The error's
+            # text, which can hold what the call would have written, is neither
+            # answered nor logged.
+            raise ToolError("blocked: database-error") from None
 
     @server.tool()
     async def read_receipt(project: Name) -> dict[str, str]:

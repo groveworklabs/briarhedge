@@ -4,9 +4,10 @@ Briarhedge decides, as the pinned parcel-desk tag records them.
 A reader ignores properties it does not know. Only the verdict pass grants
 permission, and only the decision allow means a preview was written: any other
 value, recognised or not, does not. A document that cannot be read as the
-message raises Malformed. The readers are hand-written rather than schema
-validators, because the schemas reject an unrecognised verdict, which the
-contract reads as a denial (ADR-0001).
+message raises Malformed, and so does text PostgreSQL cannot store: U+0000, or
+anything that is not UTF-8, such as a lone surrogate. The readers are
+hand-written rather than schema validators, because the schemas reject an
+unrecognised verdict, which the contract reads as a denial (ADR-0001).
 """
 
 import json
@@ -153,6 +154,16 @@ def _text(
         or len(value) < min_length
         or (max_length is not None and len(value) > max_length)
         or (pattern is not None and not pattern.fullmatch(value))
+        or not _storable(value)
     ):
         raise Malformed(f"{name} is missing or not as the message defines it")
     return value
+
+
+def _storable(value: str) -> bool:
+    """Whether PostgreSQL can store the text: UTF-8 without U+0000."""
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in value
