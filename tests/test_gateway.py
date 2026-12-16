@@ -1,6 +1,7 @@
 """The MCP endpoint authenticates every request by its bearer token, refuses
-non-loopback Host and Origin headers, and takes the principal only from the
-token."""
+non-loopback Host and Origin headers, and offers tools that take no evidence or
+identity. test_tools.py and test_publish.py show each tool's principal comes
+from the token."""
 
 from collections.abc import AsyncIterator
 from typing import Any
@@ -97,32 +98,6 @@ async def test_no_tool_parameter_carries_evidence_or_identity(app: Starlette) ->
         "check_patch": {"project"},
         "publish_preview": {"project", "operation_id"},
     }
-
-
-@pytest.mark.parametrize(
-    ("principal", "project", "denied"),
-    [
-        ("agent-a", "parcel-desk", False),
-        ("agent-a", "other-desk", True),
-        ("agent-b", "parcel-desk", True),
-        ("agent-b", "other-desk", False),
-        ("agent-a", "undeclared-desk", True),
-    ],
-)
-async def test_publish_preview_takes_the_principal_from_the_token(
-    app: Starlette, principal: str, project: str, denied: bool
-) -> None:
-    other = "agent-b" if principal == "agent-a" else "agent-a"
-    # An argument naming the other agent is not an identity.
-    arguments = {"project": project, "operation_id": "op-1", "principal": other}
-    async with mcp_client(app, principal) as mcp:
-        result = await mcp.call_tool("publish_preview", arguments)
-
-    text = " ".join(getattr(part, "text", "") for part in result.content)
-    assert result.is_error
-    assert ("denied: other-project" in text) is denied
-    # shortcut: until #10 builds publish_preview, an allowed call stops here.
-    assert ("publish_preview: not built yet" in text) is not denied
 
 
 async def test_health_needs_no_token(app: Starlette) -> None:

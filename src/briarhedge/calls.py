@@ -1,29 +1,73 @@
-"""Decides and records read_receipt and check_patch calls.
+"""Decides and records each tool call.
 
-Each call asks OPA first, with the database's clock as its time, and touches the
-checker runner only when OPA allows, so a denied call never runs the checker.
-check_patch asks the checker afresh every time. Every call, whatever its
-outcome, then writes one action record and one decision in one transaction; the
-decision carries the policy revision OPA reported. A call OPA could not decide,
-or whose checker gave no readable answer, is recorded as an operational error
-and blocked. No database connection is held while OPA or the runner works.
+read_receipt and check_patch ask OPA first, with the database's clock as the
+time, and touch the checker runner only when OPA allows, so a denied call never
+runs the checker. check_patch asks the checker afresh every time.
+
+publish_preview reads its operation first and runs the checker only for a new
+operation or the caller's own open one, holding no database connection while it
+runs. Then, in one transaction that locks the operation, it reads the clock,
+asks OPA with the operation, its open review and the evidence, and acts: a
+review opens only on a pass, checked here as well as in policy, and stores the
+checked patch and test summary beside its action record; a repeated call while
+the review is pending returns that review.
+
+Every call, whatever its outcome, writes one action record and one decision, in
+one transaction; the decision carries the policy revision OPA reported. A call
+OPA could not decide, or whose checker gave no readable answer, is recorded as
+an operational error and blocked.
 """
 
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import httpx
-from sqlalchemy import func, insert, select
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import Row, func, insert, select
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from briarhedge import evidence, policy
 from briarhedge.config import Config, Environment
-from briarhedge.messages import Malformed
-from briarhedge.tables import action_records, decisions
+from briarhedge.messages import VERDICTS, CheckerResponse, Malformed
+from briarhedge.tables import (
+    action_records,
+    approvals,
+    decisions,
+    operations,
+    review_requests,
+    stored_copies,
+)
 
 ROLE = "briarhedge_gateway"
+# shortcut: a fixed expiry, counted on the database's clock, until #17 makes it
+# configurable.
+REVIEW_TIME = timedelta(minutes=10)
+# Each reason code, in the words a preview_request/v1 answer gives.
+REASONS = {
+    "declared": "The tool is declared for the principal's project.",
+    "approved": "A current approval covers this exact action, and the fresh "
+    "check passed with its digests.",
+    "completed": "The operation already has its preview.",
+    "review-required": "A passing patch needs a reviewer's approval.",
+    "review-pending": "The operation's review is still open.",
+    "review-expired": "The review expired; a new review opens.",
+    "policy-revision-changed": "The approval was given under an older policy "
+    "revision; a new review opens.",
+    "other-project": "The project is not the principal's.",
+    "undeclared-tool": "The tool is not declared for the principal.",
+    "other-principal": "The operation belongs to another principal.",
+    "rejected": "The reviewer rejected the operation.",
+    "no-receipt-access": "The operation is completed, but the principal may not "
+    "read its receipt.",
+    "stale-digests": "The checked patch or evidence differs from the "
+    "operation's first request.",
+    **{
+        f"verdict-{verdict}": f"There is no current pass: the checker answered "
+        f"{verdict}."
+        for verdict in sorted(VERDICTS - {"pass"}) + ["unrecognised"]
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -51,6 +95,11 @@ class Blocked(Exception):
         self.decision_id = decision_id
 
 
+class NotBuilt(Exception):
+    """shortcut: an outcome a later sub-issue acts on (dispatch #11, expiry #17);
+    nothing is recorded."""
+
+
 def database(url: str) -> AsyncEngine:
     """An engine that acts as the gateway's role on every connection, whatever
     the login, so the gateway holds only that role's privileges."""
@@ -67,8 +116,8 @@ async def read_receipt(
         try:
             answer["receipt"] = await evidence.receipt(services.runners, environment[1])
         except (evidence.Unavailable, Malformed) as error:
-            outcome = _checker_error(error, outcome)
-    record = _record(principal, "read_receipt", project, environment)
+            outcome = _checker_error(error, outcome.policy_revision)
+    record = _record(principal, "read_receipt", {"project": project}, environment)
     return await _answer(services, record, outcome, answer)
 
 
@@ -78,24 +127,195 @@ async def check_patch(
     environment = services.config.environment(principal, project)
     outcome = await _decide(services, principal, "check_patch", project, environment)
     answer: dict[str, str] = {}
-    record = _record(principal, "check_patch", project, environment)
+    record = _record(principal, "check_patch", {"project": project}, environment)
     if outcome.outcome == "allow" and environment is not None:
         try:
             checked = await evidence.check(services.runners, environment[1])
         except (evidence.Unavailable, Malformed) as error:
-            outcome = _checker_error(error, outcome)
+            outcome = _checker_error(error, outcome.policy_revision)
         else:
-            digests = {
-                "patch_digest": checked.patch_digest,
-                "evidence_digest": checked.evidence_digest,
-            }
-            record |= digests
+            record |= _digests(checked)
             answer = {
                 "verdict": checked.verdict,
-                **digests,
+                **_digests(checked),
                 "test_summary": checked.test_summary,
             }
     return await _answer(services, record, outcome, answer)
+
+
+async def publish_preview(
+    services: Services, principal: str, project: str, operation_id: str
+) -> dict[str, Any]:
+    environment = services.config.environment(principal, project)
+    arguments = {"project": project, "operation_id": operation_id}
+    record = _record(principal, "publish_preview", arguments, environment)
+    record["operation_id"] = operation_id
+
+    # An operation that is not the caller's to change is answered without the
+    # checker; the lock below reads it again.
+    async with services.database.connect() as connection:
+        known = await _operation(connection, operation_id)
+    checked: CheckerResponse | None = None
+    failure: Outcome | None = None
+    own = known is None or (known.principal == principal and known.state == "open")
+    if environment is not None and own:
+        try:
+            checked = await evidence.check(services.runners, environment[1])
+            record |= _digests(checked)
+        except (evidence.Unavailable, Malformed) as error:
+            failure = _checker_error(error, None)
+
+    async with services.database.begin() as connection:
+        key = func.hashtextextended(operation_id, 0)
+        await connection.execute(select(func.pg_advisory_xact_lock(key)))
+        operation = await _operation(connection, operation_id, lock=True)
+        review = await _open_review(connection, operation_id)
+        now = await _now(connection)
+        outcome = failure or await _ask(
+            services,
+            _publish_input(principal, project, now, operation, review, checked),
+            environment,
+        )
+        if outcome.outcome == "review":
+            # Checked here as well as in policy: a review needs a current pass
+            # with the operation's digests.
+            if checked is None or not checked.passed:
+                outcome = Outcome(
+                    "deny", _verdict_reason(checked), outcome.policy_revision
+                )
+            elif operation is not None and _digests(checked) != _digests(operation):
+                outcome = Outcome("deny", "stale-digests", outcome.policy_revision)
+        if outcome.outcome == "allow" or outcome.reason == "review-expired":
+            raise NotBuilt(f"publish_preview: {outcome.reason} not built yet")
+        record_id, decision_id = await _write(connection, record, outcome)
+        answer: dict[str, Any] = {}
+        if outcome.reason == "review-required":
+            assert checked is not None and environment is not None
+            answer = await _open(
+                connection, record, record_id, checked, outcome, now, operation
+            )
+        elif outcome.reason == "review-pending":
+            assert operation is not None and review is not None
+            answer = {
+                "patch_digest": operation.patch_digest,
+                "review_id": str(review.review_id),
+                "expires_at": _second(review.expires_at),
+            }
+    if outcome.outcome == "error":
+        raise Blocked(outcome.reason, decision_id)
+    assert outcome.policy_revision is not None
+    return {
+        "message": "preview_request/v1",
+        "project": project,
+        "operation_id": operation_id,
+        "answer": {
+            "decision": outcome.outcome,
+            "decision_id": str(decision_id),
+            "policy_revision": outcome.policy_revision,
+            "reason": REASONS[outcome.reason],
+            **answer,
+        },
+    }
+
+
+async def _open(
+    connection: AsyncConnection,
+    record: dict[str, Any],
+    record_id: UUID,
+    checked: CheckerResponse,
+    outcome: Outcome,
+    now: datetime,
+    operation: Row[Any] | None,
+) -> dict[str, str]:
+    """Open a review of this action record, storing the patch it checked; the
+    operation is created with its first review."""
+    if operation is None:
+        await connection.execute(
+            insert(operations).values(
+                operation_id=record["operation_id"],
+                principal=record["principal"],
+                project=record["project"],
+                environment=record["environment"],
+                **_digests(checked),
+            )
+        )
+    await connection.execute(
+        insert(stored_copies).values(
+            action_record_id=record_id,
+            patch=checked.patch,
+            test_summary=checked.test_summary,
+        )
+    )
+    expires_at = now.replace(microsecond=0) + REVIEW_TIME
+    review_id = await connection.scalar(
+        insert(review_requests)
+        .values(
+            operation_id=record["operation_id"],
+            action_record_id=record_id,
+            policy_revision=outcome.policy_revision,
+            expires_at=expires_at,
+        )
+        .returning(review_requests.c.review_id)
+    )
+    return {
+        "patch_digest": checked.patch_digest,
+        "review_id": str(review_id),
+        "expires_at": _second(expires_at),
+    }
+
+
+def _publish_input(
+    principal: str,
+    project: str,
+    now: datetime,
+    operation: Row[Any] | None,
+    review: Row[Any] | None,
+    checked: CheckerResponse | None,
+) -> dict[str, Any]:
+    facts: dict[str, Any] = {
+        "principal": principal,
+        "tool": "publish_preview",
+        "project": project,
+        "time": _rfc3339(now),
+    }
+    if operation is not None:
+        facts["operation"] = {
+            "principal": operation.principal,
+            "state": operation.state,
+            **_digests(operation),
+        }
+    if review is not None:
+        facts["review"] = {
+            "expires_at": _rfc3339(review.expires_at),
+            "approved": review.approved is True,
+        }
+    if checked is not None:
+        facts["evidence"] = {"verdict": checked.verdict, **_digests(checked)}
+    return facts
+
+
+async def _operation(
+    connection: AsyncConnection, operation_id: str, lock: bool = False
+) -> Row[Any] | None:
+    query = select(operations).where(operations.c.operation_id == operation_id)
+    if lock:
+        query = query.with_for_update()
+    return (await connection.execute(query)).first()
+
+
+async def _open_review(
+    connection: AsyncConnection, operation_id: str
+) -> Row[Any] | None:
+    """The operation's open review, with its approval's decision if it has one."""
+    query = (
+        select(review_requests, approvals.c.approved)
+        .outerjoin(approvals, approvals.c.review_id == review_requests.c.review_id)
+        .where(
+            review_requests.c.operation_id == operation_id,
+            review_requests.c.closed_at.is_(None),
+        )
+    )
+    return (await connection.execute(query)).first()
 
 
 async def _decide(
@@ -106,43 +326,102 @@ async def _decide(
     environment: tuple[str, Environment] | None,
 ) -> Outcome:
     async with services.database.connect() as connection:
-        now = (await connection.execute(select(func.clock_timestamp()))).scalar_one()
+        now = await _now(connection)
     policy_input = {
         "principal": principal,
         "tool": tool,
         "project": project,
-        "time": now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+        "time": _rfc3339(now),
     }
+    return await _ask(services, policy_input, environment)
+
+
+async def _ask(
+    services: Services,
+    policy_input: dict[str, Any],
+    environment: tuple[str, Environment] | None,
+) -> Outcome:
     try:
         decided = await policy.decide(services.opa, policy_input)
     except policy.PolicyError:
         return Outcome("error", "policy-unavailable", None)
-    if decided.outcome == "allow" and environment is None:
+    if decided.outcome != "deny" and environment is None:
         # The policy and the configuration disagree; the narrower one wins.
         return Outcome("deny", "other-project", decided.policy_revision)
     return Outcome(decided.outcome, decided.reason, decided.policy_revision)
 
 
-def _checker_error(error: Exception, decided: Outcome) -> Outcome:
+async def _now(connection: AsyncConnection) -> datetime:
+    now: datetime = (
+        await connection.execute(select(func.clock_timestamp()))
+    ).scalar_one()
+    return now
+
+
+def _rfc3339(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _second(moment: datetime) -> str:
+    """A time as preview_request/v1 gives it: UTC, to the second."""
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _digests(source: Any) -> dict[str, str]:
+    return {
+        "patch_digest": source.patch_digest,
+        "evidence_digest": source.evidence_digest,
+    }
+
+
+def _verdict_reason(checked: CheckerResponse | None) -> str:
+    if checked is None or checked.verdict not in VERDICTS:
+        return "verdict-unrecognised"
+    return f"verdict-{checked.verdict}"
+
+
+def _checker_error(error: Exception, policy_revision: str | None) -> Outcome:
     reason = (
         "checker-malformed" if isinstance(error, Malformed) else "checker-unavailable"
     )
-    return Outcome("error", reason, decided.policy_revision)
+    return Outcome("error", reason, policy_revision)
 
 
 def _record(
     principal: str,
     tool: str,
-    project: str,
+    arguments: dict[str, str],
     environment: tuple[str, Environment] | None,
 ) -> dict[str, Any]:
     return {
         "principal": principal,
         "tool": tool,
-        "arguments": {"project": project},
-        "project": project,
+        "arguments": arguments,
+        "project": arguments["project"],
         "environment": environment and environment[0],
     }
+
+
+async def _write(
+    connection: AsyncConnection, record: dict[str, Any], outcome: Outcome
+) -> tuple[UUID, UUID]:
+    """Insert the action record and its decision."""
+    record_id: UUID = await connection.scalar(
+        insert(action_records)
+        .values(record)
+        .returning(action_records.c.action_record_id)
+    )
+    decision_id: UUID = await connection.scalar(
+        insert(decisions)
+        .values(
+            action_record_id=record_id,
+            outcome=outcome.outcome,
+            reason=outcome.reason,
+            policy_revision=outcome.policy_revision,
+        )
+        .returning(decisions.c.decision_id)
+    )
+    return record_id, decision_id
 
 
 async def _answer(
@@ -152,21 +431,7 @@ async def _answer(
     answer: dict[str, str],
 ) -> dict[str, str]:
     async with services.database.begin() as connection:
-        record_id = await connection.scalar(
-            insert(action_records)
-            .values(record)
-            .returning(action_records.c.action_record_id)
-        )
-        decision_id = await connection.scalar(
-            insert(decisions)
-            .values(
-                action_record_id=record_id,
-                outcome=outcome.outcome,
-                reason=outcome.reason,
-                policy_revision=outcome.policy_revision,
-            )
-            .returning(decisions.c.decision_id)
-        )
+        _, decision_id = await _write(connection, record, outcome)
     if outcome.outcome == "error":
         raise Blocked(outcome.reason, decision_id)
     if outcome.outcome != "allow":

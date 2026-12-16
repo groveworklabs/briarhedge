@@ -9,6 +9,7 @@ and an Origin, when present, must be loopback too.
 """
 
 from collections.abc import Awaitable
+from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
@@ -64,11 +65,11 @@ def app(services: Services) -> Starlette:
             raise ToolError("unauthenticated")
         return token.client_id
 
-    async def served(call: Awaitable[dict[str, str]]) -> dict[str, str]:
+    async def served[T](call: Awaitable[T]) -> T:
         try:
             return await call
-        except calls.Blocked as blocked:
-            raise ToolError(str(blocked)) from None
+        except (calls.Blocked, calls.NotBuilt) as stopped:
+            raise ToolError(str(stopped)) from None
 
     @server.tool()
     async def read_receipt(project: str) -> dict[str, str]:
@@ -80,13 +81,13 @@ def app(services: Services) -> Starlette:
         """Check the project's current patch: the checker's verdict and digests."""
         return await served(calls.check_patch(services, principal(), project))
 
-    # shortcut: publish_preview stops after resolving the call until #10 builds it.
     @server.tool()
-    async def publish_preview(project: str, operation_id: str) -> str:
-        """Write a receipt preview of the project's patch, once a reviewer approves."""
-        if config.environment(principal(), project) is None:
-            raise ToolError("denied: other-project")
-        raise ToolError("publish_preview: not built yet")
+    async def publish_preview(project: str, operation_id: str) -> dict[str, Any]:
+        """Write a receipt preview of the project's patch, once a reviewer approves.
+        Repeat the call under the same operation ID after a pending review."""
+        return await served(
+            calls.publish_preview(services, principal(), project, operation_id)
+        )
 
     server.custom_route("/health", methods=["GET"])(health)
     # Stateless: no MCP session holds anything between requests (ADR-0001).
