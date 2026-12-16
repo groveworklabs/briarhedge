@@ -1,20 +1,24 @@
 """Briarhedge's command line: one subcommand per role."""
 
 import argparse
+import os
 import sys
 import tomllib
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import uvicorn
 from pydantic import ValidationError
 
-from briarhedge import gateway, runner
+from briarhedge import calls, gateway, runner
 from briarhedge.config import load
 
 # Each service's port; Compose publishes the gateway's and the review service's.
 SERVICES = {"gateway": 8400, "review": 8401, "checker-runner": 8402}
+# Where the gateway finds PostgreSQL and OPA.
+GATEWAY_ENVIRONMENT = ["BRIARHEDGE_DATABASE_URL", "BRIARHEDGE_OPA_URL"]
 COMMANDS = {
     "replay": "compare two policy bundles over the corpus",
     "export": "export governance cases from committed rows",
@@ -61,7 +65,16 @@ def main(argv: list[str] | None = None) -> None:
             config = load(args.config)
         except (OSError, tomllib.TOMLDecodeError, ValidationError) as error:
             sys.exit(f"briarhedge gateway: {args.config}: {error}")
-        uvicorn.run(gateway.app(config), host=args.host, port=SERVICES["gateway"])
+        missing = [name for name in GATEWAY_ENVIRONMENT if not os.environ.get(name)]
+        if missing:
+            sys.exit(f"briarhedge gateway: set {', '.join(missing)}")
+        services = calls.Services(
+            config,
+            calls.database(os.environ["BRIARHEDGE_DATABASE_URL"]),
+            httpx.AsyncClient(base_url=os.environ["BRIARHEDGE_OPA_URL"]),
+            httpx.AsyncClient(),
+        )
+        uvicorn.run(gateway.app(services), host=args.host, port=SERVICES["gateway"])
     elif args.command == "checker-runner":
         port = SERVICES["checker-runner"]
         uvicorn.run(runner.app(), host=args.host, port=port, lifespan="off")

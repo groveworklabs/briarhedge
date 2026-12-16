@@ -38,6 +38,7 @@ def scripted(
     return Environment(
         checkout=str(checkout),
         checker=[sys.executable, str(SCRIPTED), behaviour],
+        receipt=[sys.executable, str(SCRIPTED), behaviour],
         variables=variables,
         timeout=timeout,
         runner=RUNNER,

@@ -97,7 +97,7 @@ async def run(request: Run) -> Response:
         return PlainTextResponse("printed too much\n", status_code=502)
     if process.returncode != 0:
         return PlainTextResponse(f"exited {process.returncode}\n", status_code=502)
-    return Response(printed, media_type="application/json")
+    return Response(printed, media_type="application/octet-stream")
 
 
 async def health(request: Request) -> PlainTextResponse:

@@ -42,9 +42,10 @@ def test_each_project_and_environment_has_one_checkout_and_checker(
 ) -> None:
     config = Config.model_validate(reviewed)
 
-    demo = config.environment("agent-a", "parcel-desk")
-    assert demo is not None
-    assert (demo.checkout, demo.checker) == ("/checkouts/demo", ["check"])
+    found = config.environment("agent-a", "parcel-desk")
+    assert found is not None
+    name, demo = found
+    assert (name, demo.checkout, demo.checker) == ("demo", "/checkouts/demo", ["check"])
     assert config.environment("agent-a", "other-desk") is None
     assert config.environment("agent-b", "parcel-desk") is None
     assert config.environment("reviewer", "parcel-desk") is None

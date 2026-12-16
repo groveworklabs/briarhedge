@@ -54,14 +54,6 @@ def apply(patch: str | Path, directory: Path) -> None:
 
 
 @pytest.fixture
-def uv_cache() -> str:
-    """uv's own cache, so each check does not download its wheels again."""
-    return subprocess.run(
-        ["uv", "cache", "dir"], check=True, capture_output=True, text=True
-    ).stdout.strip()
-
-
-@pytest.fixture
 async def ask(uv_cache: str) -> Any:
     """Asks the bundled checker, through the runner, about a checkout."""
     transport = httpx.ASGITransport(runner.app())
@@ -72,6 +64,7 @@ async def ask(uv_cache: str) -> Any:
                 checkout=str(checkout),
                 checker=[sys.executable, "-m", "briarhedge.checker"]
                 + ["--parcel-desk", str(PARCEL_DESK), "show-nickname"],
+                receipt=["true"],
                 variables={"PATH": os.environ["PATH"], "UV_CACHE_DIR": uv_cache},
                 timeout=120,
                 runner=RUNNER,

@@ -1,7 +1,8 @@
 """A scripted checker for tests: python scripted_checker.py BEHAVIOUR.
 
 A verdict (pass, fail, stale, missing, inconclusive, or any other word) prints
-that answer. The other behaviours: wrong-digest, garbage, crash, hang, flood,
+that answer, and adds a line to the file `runs` in the checkout, so a test can
+count the runs. The other behaviours: wrong-digest, garbage, crash, hang, flood,
 environment (prints what the runner gave it) and slow (prints when it ran).
 Uses the standard library only, because the runner gives it no environment.
 """
@@ -62,6 +63,8 @@ def main(behaviour: str) -> None:
         time.sleep(0.5)
         print(json.dumps({"start": start, "end": time.monotonic()}))
     else:
+        with open("runs", "a") as runs:
+            runs.write(f"{behaviour}\n")
         print(answer(behaviour))
 
 

@@ -2,21 +2,18 @@
 round-trips; the schema's constraints and its two roles hold guarantees 2 to 4
 (ADR-0001). Each test gets a new database in the test profile's PostgreSQL."""
 
-import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from alembic import command
-from alembic.config import Config
-from sqlalchemy import Connection, create_engine, make_url, text
+from conftest import alembic
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 
-PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
 DIGEST = "sha256:" + "0" * 64
 LATER = datetime(2100, 1, 1, tzinfo=UTC)
 
@@ -60,40 +57,6 @@ PRIVILEGES = {
         "approvals.approved: INSERT",
     },
 }
-
-
-def alembic() -> Config:
-    return Config(toml_file=PYPROJECT)
-
-
-@pytest.fixture
-def database_url(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """A new, empty database, which BRIARHEDGE_DATABASE_URL names for Alembic."""
-    server = os.environ["BRIARHEDGE_DATABASE_URL"]
-    admin = create_engine(server, isolation_level="AUTOCOMMIT")
-    name = f"briarhedge_test_{uuid4().hex}"
-    with admin.connect() as connection:
-        connection.execute(text(f'CREATE DATABASE "{name}"'))
-    url = make_url(server).set(database=name).render_as_string(hide_password=False)
-    monkeypatch.setenv("BRIARHEDGE_DATABASE_URL", url)
-    try:
-        yield url
-    finally:
-        with admin.connect() as connection:
-            connection.execute(text(f'DROP DATABASE "{name}" WITH (FORCE)'))
-        admin.dispose()
-
-
-@pytest.fixture
-def database(database_url: str) -> Iterator[Connection]:
-    """A connection, in autocommit, to a database at the newest revision."""
-    command.upgrade(alembic(), "head")
-    engine = create_engine(database_url, isolation_level="AUTOCOMMIT")
-    try:
-        with engine.connect() as connection:
-            yield connection
-    finally:
-        engine.dispose()
 
 
 @contextmanager

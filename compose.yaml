@@ -43,6 +43,11 @@ services:
     # Placeholder hashes until the demo (#15) brings its own configuration.
     command: [gateway, --host, 0.0.0.0, --config, /etc/briarhedge/briarhedge.toml]
     volumes: ["./config/briarhedge.example.toml:/etc/briarhedge/briarhedge.toml:ro"]
+    environment:
+      BRIARHEDGE_OPA_URL: http://opa:8181
+      # Its role has no login yet: the demo (#15) gives it one and runs the
+      # migrations, so until then a tool call fails on the database.
+      BRIARHEDGE_DATABASE_URL: postgresql+psycopg://briarhedge_gateway@postgres/postgres
     ports: ["127.0.0.1:8400:8400"]
     networks: [gateway, gateway-db, gateway-opa, gateway-checker]
     healthcheck:
