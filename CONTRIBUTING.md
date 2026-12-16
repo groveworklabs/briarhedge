@@ -155,8 +155,9 @@ The host needs [uv](https://docs.astral.sh/uv/) and Docker; Docker runs PostgreS
 | `make policy-test` | Generates one `opa test` case per row of the expectation table that OPA decides, then runs them and the policy's own tests with `--fail-on-empty` and a coverage threshold of 100%. |
 | `make build` | Builds the policy bundle, inside the OPA image, and the Briarhedge image. |
 | `make audit` | Runs pip-audit over `uv export --locked`. |
-| `docker compose up` | Runs PostgreSQL (in memory), OPA, the checker runner, the gateway on `127.0.0.1:8400` and the review service on `127.0.0.1:8401`, after `credentials` and `setup` make the credentials, migrate and write the configuration. |
+| `docker compose up` | Runs PostgreSQL (its data in a volume), OPA, the checker runner, the gateway on `127.0.0.1:8400` and the review service on `127.0.0.1:8401`, after `credentials` and `setup` make the credentials, migrate and write the configuration. |
 | `make demo` | Runs the scripted demo on a fresh database, then prints the decision log. |
+| `make restarts` | Starts the stack, then restarts every service under open reviews and checks that they survive and that a review expiring meanwhile stays void. CI runs it after the demo. |
 | `make reviewer-password`, `make agent-token` | Print this stack's reviewer password and agent token, from their volume. |
 
 CI runs the same `make` targets on every pull request.

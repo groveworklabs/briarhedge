@@ -153,9 +153,13 @@ class Blocked(Exception):
 def database(url: str | URL) -> AsyncEngine:
     """An engine that acts as the gateway's role on every connection, whatever
     the login, so the gateway holds only that role's privileges. Its errors
-    never show the values a statement carried, such as a patch."""
+    never show the values a statement carried, such as a patch, and it checks a
+    pooled connection before use, so a restarted PostgreSQL costs no call."""
     return create_async_engine(
-        url, hide_parameters=True, connect_args={"options": f"-c role={ROLE}"}
+        url,
+        hide_parameters=True,
+        pool_pre_ping=True,
+        connect_args={"options": f"-c role={ROLE}"},
     )
 
 
