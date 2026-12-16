@@ -13,10 +13,14 @@
 <dt>Patch digest</dt><dd><code>{{ review.patch_digest }}</code></dd>
 <dt>Evidence digest</dt><dd><code>{{ review.evidence_digest }}</code></dd>
 </dl>
+{% set hidden = (review.test_summary | hidden) + (review.patch | hidden) %}
+{% if hidden %}
+<p id="hidden-characters" role="alert"><strong>Warning:</strong> the test summary and diff hold {{ hidden }} character{{ "s" if hidden != 1 }} that can reorder or hide text. Each is shown highlighted as its code point, such as &lt;U+202E&gt;, and the text is drawn in the order it is stored. Your approval covers the characters themselves.</p>
+{% endif %}
 <h2>Test summary</h2>
-<pre id="test-summary">{{ review.test_summary }}</pre>
+<pre id="test-summary"><bdo dir="ltr">{{ review.test_summary | marked }}</bdo></pre>
 <h2>Diff</h2>
-<pre id="diff">{{ review.patch }}</pre>
+<pre id="diff"><bdo dir="ltr">{{ review.patch | marked }}</bdo></pre>
 <h2>Decision</h2>
 {% if review.approved is not none %}
 <p id="decision">{{ "Approved" if review.approved else "Rejected" }} by {{ review.decided_by }} at {{ review.decided_at | utc }}.</p>
