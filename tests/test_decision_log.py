@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from conftest import (
@@ -14,6 +15,7 @@ from conftest import (
     as_role,
     call,
     configuration,
+    runs,
     serving,
     token,
 )
@@ -222,3 +224,44 @@ def test_the_command_writes_the_log_as_json_lines(
         "deny",
         "undeclared-tool",
     )
+
+
+# Arguments no record can carry: each tool refuses them as it refuses a missing
+# argument, before policy, the checker or the database.
+UNCARRIABLE = {
+    "empty": "",
+    "over-long": "a" * 65,
+    "uppercase": "Parcel-Desk",
+    "spaced": "parcel desk",
+}
+
+
+@pytest.mark.parametrize("value", UNCARRIABLE.values(), ids=UNCARRIABLE.keys())
+async def test_an_argument_no_record_can_carry_is_refused_and_the_log_still_writes(
+    connections: Connections,
+    database: Connection,
+    tmp_path: Path,
+    uv_cache: str,
+    value: str,
+) -> None:
+    operation_id = str(uuid4())
+    async with serving(configuration(tmp_path, uv_cache), connections) as app:
+        refused = [
+            await call(app, "agent-a", "read_receipt", value),
+            await call(app, "agent-a", "check_patch", value),
+            await call(app, "agent-a", "publish_preview", value, operation_id="op-1"),
+            await call(
+                app, "agent-a", "publish_preview", "parcel-desk", operation_id=value
+            ),
+        ]
+        # An operation ID as Latticevine mints it is carried.
+        opened = await call(
+            app, "agent-a", "publish_preview", "parcel-desk", operation_id=operation_id
+        )
+
+    assert [result.is_error for result in refused] == [True] * 4
+    assert not opened.is_error
+    assert runs(tmp_path) == ["pass"]
+    [line] = await decision_log.lines(connections[0])
+    assert isinstance(line, decision_log.Decision)
+    assert (line.operation_id, line.outcome) == (operation_id, "review")

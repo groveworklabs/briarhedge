@@ -4,8 +4,10 @@ the MCP SDK's types (ADR-0001).
 Every request carries a bearer token, checked against the hashes in reviewed
 configuration; a request without a known token gets 401. The principal comes
 only from that token, and no tool parameter carries a digest, verdict, diff,
-path or identity (AGENTS.md invariant 6). Requests must name a loopback Host,
-and an Origin, when present, must be loopback too.
+path or identity (AGENTS.md invariant 6). A project or operation ID outside the
+shape every record and the decision log carry (config.Name) is refused like a
+missing argument, before anything is asked or recorded. Requests must name a
+loopback Host, and an Origin, when present, must be loopback too.
 """
 
 from collections.abc import Awaitable
@@ -24,7 +26,7 @@ from starlette.responses import PlainTextResponse
 
 from briarhedge import calls
 from briarhedge.calls import Services
-from briarhedge.config import Config
+from briarhedge.config import Config, Name
 
 LOOPBACK = TransportSecuritySettings(
     enable_dns_rebinding_protection=True,
@@ -72,17 +74,17 @@ def app(services: Services) -> Starlette:
             raise ToolError(str(stopped)) from None
 
     @server.tool()
-    async def read_receipt(project: str) -> dict[str, str]:
+    async def read_receipt(project: Name) -> dict[str, str]:
         """Read the seeded collection receipt from the project's pinned application."""
         return await served(calls.read_receipt(services, principal(), project))
 
     @server.tool()
-    async def check_patch(project: str) -> dict[str, str]:
+    async def check_patch(project: Name) -> dict[str, str]:
         """Check the project's current patch: the checker's verdict and digests."""
         return await served(calls.check_patch(services, principal(), project))
 
     @server.tool()
-    async def publish_preview(project: str, operation_id: str) -> dict[str, Any]:
+    async def publish_preview(project: Name, operation_id: Name) -> dict[str, Any]:
         """Write a receipt preview of the project's patch, once a reviewer approves.
         Repeat the call under the same operation ID after a pending review."""
         return await served(

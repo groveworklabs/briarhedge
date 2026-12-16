@@ -92,7 +92,7 @@ flowchart LR
 
 ### Entities
 
-- **Operation:** one `publish_preview` operation, keyed by an operation ID unique across all runs. It holds its principal, project and environment, the patch and evidence digests of its first request, and its state: open, completed or rejected.
+- **Operation:** one `publish_preview` operation, keyed by an operation ID unique across all runs, of lowercase letters, digits and hyphens and at most 64 characters, as a random UUID is; a project is named the same way. It holds its principal, project and environment, the patch and evidence digests of its first request, and its state: open, completed or rejected.
 - **Action record:** the canonical record of one call, immutable once written: principal, tool, normalised arguments, project, environment, operation ID, patch digest and evidence digest.
 - **Stored copy:** the patch and bounded test summary the checker returned, beside its action record. The patch digest is recomputed over this copy, the reviewer sees it, and the preview is rendered from it.
 - **Decision:** one evaluation of one action record: its ID, outcome, reason, policy revision and time. Operational errors are their own outcome, never denials.

@@ -15,7 +15,10 @@ from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]*$")]
+# Every identifier a person or an agent names, in configuration or in a tool's
+# arguments: lowercase letters, digits and hyphens, at most 64 characters. A
+# random UUID, as Latticevine mints an operation ID, is one.
+Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]*$", max_length=64)]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 # scrypt:<n>:<r>:<p>$<salt hex>$<hash hex>
 Scrypt = Annotated[

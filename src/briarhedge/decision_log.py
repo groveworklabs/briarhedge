@@ -16,6 +16,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from briarhedge.config import Name
 from briarhedge.tables import (
     action_records,
     approvals,
@@ -24,11 +25,10 @@ from briarhedge.tables import (
     review_requests,
 )
 
-Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")]
+Tool = Literal["read_receipt", "check_patch", "publish_preview"]
 Code = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]*$")]
 Revision = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]+$")]
 Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
-OperationId = Annotated[str, StringConstraints(min_length=1)]
 
 
 class _Line(BaseModel):
@@ -40,10 +40,10 @@ class Decision(_Line):
     decision_id: UUID
     decided_at: AwareDatetime
     principal: Name
-    tool: Name
+    tool: Tool
     project: Name
     environment: Name | None
-    operation_id: OperationId | None
+    operation_id: Name | None
     outcome: Literal["allow", "deny", "review", "error"]
     reason: Code
     policy_revision: Revision | None
@@ -59,7 +59,7 @@ class ReviewerAction(_Line):
     event: Literal["review"] = "review"
     approval_id: UUID
     review_id: UUID
-    operation_id: OperationId
+    operation_id: Name
     reviewer: Name
     outcome: Literal["approved", "rejected"]
     decided_at: AwareDatetime
