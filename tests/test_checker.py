@@ -198,3 +198,26 @@ async def test_installer_configuration_a_check_leaves_behind_changes_no_answer(
     assert (answer.verdict, answer.patch) == ("fail", "")
     assert answer.test_summary.splitlines()[0] == "show-nickname: fail"
     assert rendered == (EXAMPLES / "receipt-ord-1001.txt").read_text(encoding="utf-8")
+
+
+async def test_a_patch_that_skips_its_check_fails_it(ask: Any, tmp_path: Path) -> None:
+    # The nickname fix, but the receipt it renders skips the check that reads it.
+    checkout = export(tmp_path / "checkout")
+    apply(REFERENCE, checkout)
+    module = checkout / "src" / "parcel_desk" / "receipts.py"
+    source = module.read_text()
+    render = source.index(":\n", source.index("def render_receipt")) + 2
+    module.write_text(
+        "import pytest\n"
+        + source[:render]
+        + "    pytest.skip('skipped')\n"
+        + source[render:]
+    )
+
+    answer = await ask(checkout)
+
+    # The check exits 0, its one case skipped: that is no pass.
+    assert (answer.verdict, answer.test_summary.splitlines()) == (
+        "fail",
+        ["show-nickname: fail", "test_show_nickname::test_show_nickname: skipped"],
+    )
