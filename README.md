@@ -39,7 +39,7 @@ make demo
 
 1. reads the seeded receipt, applies patch A (the collection nickname "Sam"), checks it and requests its preview, which waits for review. The agent's token is refused at the review page, and the reviewer approves.
 2. changes the checkout to patch B and repeats the request: it is denied as stale, and no preview is written.
-3. requests patch B under a new operation ID; once approved, exactly one preview is written, and the read-only preview listing shows it.
+3. requests patch B under a new operation ID; once approved, the answer to its first delivery is lost after the preview commits, and the call repeated under the same operation ID returns that preview. Exactly one preview is written, and the read-only preview listing shows it.
 4. has a third request rejected: repeating it returns the rejection and writes nothing.
 
 It checks every outcome, fails on any other, then prints the preview listing and the decision log, one JSON line per decision and reviewer action.

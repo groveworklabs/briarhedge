@@ -10,8 +10,10 @@ not a two-person control (SECURITY.md).
    the agent's token is refused at the review page's sign-in.
 2. The agent changes its checkout to patch B and repeats the request: denied as
    stale, and no preview is listed.
-3. Patch B, requested under a new operation ID and approved, writes exactly one
-   preview, which the read-only listing shows.
+3. Patch B, requested under a new operation ID and approved, is written, but
+   the answer to that first delivery is lost. Repeated under the same operation
+   ID, the call returns the preview: exactly one, which the read-only listing
+   shows.
 4. A third request is rejected; repeating it returns the rejection and writes
    nothing.
 
@@ -59,6 +61,25 @@ def loopback(url: str) -> str:
     """The Host a client on the machine would send. The services refuse any
     other Host, and this client reaches them by their Compose names."""
     return f"127.0.0.1:{urlsplit(url).port}"
+
+
+class LoseNextAnswer(httpx2.AsyncBaseTransport):
+    """Delivers every request, but once armed loses the answer to the next tool
+    call: the gateway acts on the call, and the agent never hears back."""
+
+    def __init__(self, inner: httpx2.AsyncBaseTransport) -> None:
+        self.inner = inner
+        self.armed = False
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await self.inner.handle_async_request(request)
+        if self.armed and b'"tools/call"' in request.content:
+            self.armed = False
+            # The gateway has answered in full before the answer is lost.
+            await response.aread()
+            await response.aclose()
+            raise httpx2.ReadError("the answer was lost", request=request)
+        return response
 
 
 class Reviewer:
@@ -109,15 +130,19 @@ async def run(
     """The demo's four parts; returns their operation IDs."""
     run_id = uuid4().hex[:8]
     a, b, c = (f"demo-{label}-{run_id}" for label in "abc")
-    agent_http = httpx2.AsyncClient(
-        headers={"Authorization": f"Bearer {token}", "Host": loopback(gateway)},
-        timeout=120,
+    agent_headers = {"Authorization": f"Bearer {token}", "Host": loopback(gateway)}
+    agent_http = httpx2.AsyncClient(headers=agent_headers, timeout=120)
+    # The same agent, over a connection that loses the answer to one call.
+    losing = LoseNextAnswer(httpx2.AsyncHTTPTransport())
+    lossy_http = httpx2.AsyncClient(
+        transport=losing, headers=agent_headers, timeout=120
     )
     review_http = httpx.AsyncClient(
         base_url=review, headers={"Host": loopback(review)}, timeout=30
     )
     async with (
         agent_http,
+        lossy_http,
         review_http,
         Client(streamable_http_client(f"{gateway}/mcp", http_client=agent_http)) as mcp,
     ):
@@ -189,14 +214,28 @@ async def run(
         say("  the preview listing holds nothing for this run")
 
         say()
-        say("3. Patch B under a new operation ID: approved, written once")
+        say("3. Patch B under a new operation ID: approved, its answer lost once")
         pending = await publish(b)
         expect(pending["decision"] == "review", "patch B was not held for review")
         await reviewer.decide(pending["review_id"], "approve")
         say("  the reviewer approves patch B")
+        losing.armed = True
+        lost = False
+        try:
+            async with Client(
+                streamable_http_client(f"{gateway}/mcp", http_client=lossy_http)
+            ) as lossy:
+                await lossy.call_tool(
+                    "publish_preview", {"project": PROJECT, "operation_id": b}
+                )
+        except* httpx2.ReadError:
+            lost = True
+        expect(lost, "the first delivery's answer arrived")
+        say(f"  delivery 1, operation {b}: the answer is lost")
         written = await publish(b)
         expect(written["decision"] == "allow", "approved B was not written")
-        say(f"    preview {written['preview_id']}")
+        expect(written["reason"] == REASONS["completed"], "B was written again")
+        say(f"  delivery 2, the same operation ID: preview {written['preview_id']}")
         listed = await own_previews()
         expect(
             listed
@@ -209,7 +248,7 @@ async def run(
             ],
             f"the listing is not exactly B's preview: {listed}",
         )
-        say("  the listing shows exactly that preview")
+        say("  the listing shows exactly one preview, the one delivery 2 returned")
 
         say()
         say("4. A rejected request cannot create a preview")
