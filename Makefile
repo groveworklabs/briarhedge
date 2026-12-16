@@ -9,10 +9,10 @@ SHELL := bash
 -include .env
 export POSTGRES_PASSWORD
 
-# The pinned parcel-desk release: its tag and the commit the tag names. Move both
-# together, after reading its CHANGELOG.md (docs/CONFORMANCE.md there).
-PARCEL_DESK_TAG := v0.1.0
-PARCEL_DESK_COMMIT := 135e4a7249c28c22dc069b33a24c7c17b25306c6
+# The pinned parcel-desk release: its tag and the commit the tag names, read from
+# the Dockerfile, which also builds them into the checker runner's image.
+PARCEL_DESK_TAG := $(shell sed -n 's/^ARG PARCEL_DESK_TAG=//p' Dockerfile)
+PARCEL_DESK_COMMIT := $(shell sed -n 's/^ARG PARCEL_DESK_COMMIT=//p' Dockerfile)
 
 OPA := docker compose run --rm --build --quiet-build opa-cli
 REGAL := docker compose run --rm --build --quiet-build regal

@@ -1,6 +1,12 @@
 # syntax=docker/dockerfile:1
 # Every tool and base image is pinned here by digest; Dependabot keeps them current.
 
+# The parcel-desk pin, which the Makefile reads from here. Move both together,
+# after reading that release's CHANGELOG.md, and move the checker group in
+# pyproject.toml with them.
+ARG PARCEL_DESK_TAG=v0.1.0
+ARG PARCEL_DESK_COMMIT=135e4a7249c28c22dc069b33a24c7c17b25306c6
+
 FROM openpolicyagent/opa:1.23.2-static@sha256:b80fa434c2b3bc6ebe218cb5d49dc4569eaf9fa2c17f49240345c87e63983de3 AS opa
 FROM ghcr.io/open-policy-agent/regal:0.43.0@sha256:29460f0ec1340d37f6c0c74bcbd88dd232fd8382c7a2337f0684415bd4c46da1 AS regal
 FROM alpine/git:2.56.1@sha256:af4922c521d27bb75cb34e3c88c763134fec1d454a8e1f857a17558f5ea52fb1 AS git
@@ -46,7 +52,36 @@ RUN uv sync --locked --no-dev --no-install-project
 COPY src src
 RUN uv sync --locked --no-dev --no-editable
 
-# The gateway, the review service and the checker runner, by subcommand.
+# parcel-desk at the pinned tag, refused unless the tag names the pinned commit.
+FROM git AS parcel-desk
+ARG PARCEL_DESK_TAG
+ARG PARCEL_DESK_COMMIT
+RUN git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$PARCEL_DESK_TAG" \
+      https://github.com/groveworklabs/parcel-desk.git /clone \
+ && test "$(git -C /clone rev-parse HEAD)" = "$PARCEL_DESK_COMMIT" \
+ && mkdir /parcel-desk && git -C /clone archive HEAD | tar -x -C /parcel-desk
+
+# The wheels the bundled checker installs, from the locked checker group.
+FROM python AS wheels
+COPY --from=uv /uv /usr/local/bin/uv
+COPY pyproject.toml uv.lock ./
+RUN uv export --locked --only-group checker --no-emit-project --output-file /requirements.txt \
+ && pip download --quiet --disable-pip-version-check --no-deps --require-hashes \
+      --only-binary :all: --dest /wheels --requirement /requirements.txt
+
+# The checker runner: the application with git and uv, and the bundled checker's
+# inputs, parcel-desk and its wheels, because the runner reaches no index.
+FROM python AS checker-runner
+RUN apt-get update && apt-get install --yes --no-install-recommends git \
+ && rm -r /var/lib/apt/lists
+COPY --from=uv /uv /usr/local/bin/uv
+COPY --from=parcel-desk /parcel-desk /opt/parcel-desk
+COPY --from=wheels /wheels /opt/wheels
+COPY --from=build /app /app
+USER 10001:10001
+ENTRYPOINT ["/app/bin/briarhedge"]
+
+# The gateway and the review service, by subcommand.
 FROM python AS app
 COPY --from=build /app /app
 USER 10001:10001

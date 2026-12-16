@@ -75,6 +75,14 @@ REFUSED: dict[str, Change] = {
         checker="pytest -q"
     ),
     "empty checker": lambda c: c["projects"]["parcel-desk"]["demo"].update(checker=[]),
+    "bad variable name": lambda c: c["projects"]["parcel-desk"]["demo"].update(
+        variables={"A=B": "x"}
+    ),
+    "runner with a path": lambda c: c["projects"]["parcel-desk"]["demo"].update(
+        runner="http://checker-runner:8402/run"
+    ),
+    "no runner": lambda c: c["projects"]["parcel-desk"]["demo"].pop("runner"),
+    "zero timeout": lambda c: c["projects"]["parcel-desk"]["demo"].update(timeout=0),
 }
 
 

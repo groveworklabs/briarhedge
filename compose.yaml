@@ -58,10 +58,18 @@ services:
       <<: *health
       test: [CMD, python, -c, "import urllib.request as r; r.urlopen('http://127.0.0.1:8401/health')"]
 
-  # Runs code the agent wrote, so it shares a network with the gateway only.
+  # Runs code the agent wrote, so it shares a network with the gateway only,
+  # reads the checkouts read-only and writes only to its own /tmp.
   checker-runner:
     <<: *briarhedge
+    build:
+      context: .
+      target: checker-runner
+    image: briarhedge-checker-runner:dev
     command: [checker-runner, --host, 0.0.0.0]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes: ["./checkouts:/checkouts:ro"]
     networks: [gateway-checker]
     healthcheck:
       <<: *health

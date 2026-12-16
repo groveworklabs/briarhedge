@@ -10,7 +10,7 @@ from typing import Any
 import uvicorn
 from pydantic import ValidationError
 
-from briarhedge import gateway
+from briarhedge import gateway, runner
 from briarhedge.config import load
 
 # Each service's port; Compose publishes the gateway's and the review service's.
@@ -62,6 +62,9 @@ def main(argv: list[str] | None = None) -> None:
         except (OSError, tomllib.TOMLDecodeError, ValidationError) as error:
             sys.exit(f"briarhedge gateway: {args.config}: {error}")
         uvicorn.run(gateway.app(config), host=args.host, port=SERVICES["gateway"])
+    elif args.command == "checker-runner":
+        port = SERVICES["checker-runner"]
+        uvicorn.run(runner.app(), host=args.host, port=port, lifespan="off")
     elif args.command in SERVICES:
         # shortcut: a service answers only /health until its sub-issue builds it.
         uvicorn.run(

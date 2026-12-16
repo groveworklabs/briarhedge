@@ -141,6 +141,10 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+checker = [
+    { name = "pytest" },
+    { name = "tzdata" },
+]
 dev = [
     { name = "jsonschema" },
     { name = "mypy" },
@@ -162,6 +166,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+checker = [
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "tzdata", specifier = "==2026.6" },
+]
 dev = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mypy", specifier = ">=2.4.1" },

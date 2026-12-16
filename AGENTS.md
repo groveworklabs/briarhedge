@@ -18,7 +18,7 @@ Briarhedge is five services under Docker Compose: the gateway (the MCP endpoint)
 - **OPA:** decides from `input` and bundle data only.
 - **PostgreSQL:** the only record. The decision log, the preview listing and the governance case export are written from its committed rows.
 - **Replay command:** reads a corpus file and two bundle files. It never connects to the database or the gateway.
-- **Shared messages:** `checker_response/v1`, `preview_request/v1`, `preview_listing/v1` and `governance_case/v1` live in `groveworklabs/parcel-desk`, pinned by tag. Do not define or change their fields here; propose a change in `parcel-desk`. The pin is `PARCEL_DESK_TAG` and `PARCEL_DESK_COMMIT` in the `Makefile`; move both together, after reading that release's `CHANGELOG.md`. `src/briarhedge/messages.py` reads `checker_response/v1` and `preview_request/v1`.
+- **Shared messages:** `checker_response/v1`, `preview_request/v1`, `preview_listing/v1` and `governance_case/v1` live in `groveworklabs/parcel-desk`, pinned by tag. Do not define or change their fields here; propose a change in `parcel-desk`. The pin is `PARCEL_DESK_TAG` and `PARCEL_DESK_COMMIT` in the `Dockerfile`, which builds that tag into the checker runner's image and from which the `Makefile` reads them; move both together, after reading that release's `CHANGELOG.md`, and move the `checker` dependency group in `pyproject.toml` with them. `src/briarhedge/messages.py` reads `checker_response/v1` and `preview_request/v1`.
 
 Ruled out by ADR-0001; each needs a new ADR:
 

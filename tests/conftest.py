@@ -3,6 +3,8 @@ from typing import Any
 
 import pytest
 
+RUNNER = "http://checker-runner:8402"
+
 
 @pytest.fixture
 def anyio_backend() -> str:
@@ -33,10 +35,18 @@ def reviewed() -> dict[str, Any]:
         "reviewer": {"name": "reviewer", "password_scrypt": "scrypt:16384:8:1$00$00"},
         "projects": {
             "parcel-desk": {
-                "demo": {"checkout": "/checkouts/demo", "checker": ["check"]}
+                "demo": {
+                    "checkout": "/checkouts/demo",
+                    "checker": ["check"],
+                    "runner": RUNNER,
+                }
             },
             "other-desk": {
-                "sandbox": {"checkout": "/checkouts/sandbox", "checker": ["check"]}
+                "sandbox": {
+                    "checkout": "/checkouts/sandbox",
+                    "checker": ["check"],
+                    "runner": RUNNER,
+                }
             },
         },
     }
