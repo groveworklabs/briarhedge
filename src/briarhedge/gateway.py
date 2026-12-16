@@ -70,7 +70,7 @@ def app(services: Services) -> Starlette:
     async def served[T](call: Awaitable[T]) -> T:
         try:
             return await call
-        except (calls.Blocked, calls.NotBuilt) as stopped:
+        except calls.Blocked as stopped:
             raise ToolError(str(stopped)) from None
 
     @server.tool()

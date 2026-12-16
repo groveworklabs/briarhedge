@@ -1,7 +1,10 @@
 import hashlib
+import io
+import json
 import os
 import subprocess
 import sys
+import tarfile
 from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
@@ -9,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import anyio
 import httpx
 import httpx2
 import pytest
@@ -260,6 +264,55 @@ def runs(tmp_path: Path) -> list[str]:
         if (tmp_path / name / "runs").exists()
         for line in (tmp_path / name / "runs").read_text().splitlines()
     ]
+
+
+def replaced_bundle(original: Path, replaced: Path, revision: str) -> None:
+    """A copy of a policy bundle that differs only in its revision."""
+    with (
+        tarfile.open(original) as source,
+        tarfile.open(replaced, "w:gz") as target,
+    ):
+        for member in source.getmembers():
+            read = source.extractfile(member)
+            data = read.read() if read is not None else b""
+            if member.name.lstrip("/") == ".manifest":
+                manifest = json.loads(data) | {"revision": revision}
+                data = json.dumps(manifest).encode()
+            member.size = len(data)
+            target.addfile(member, io.BytesIO(data))
+
+
+@asynccontextmanager
+async def replaced_policy(
+    connections: Connections, directory: Path
+) -> AsyncIterator[str]:
+    """The test profile's OPA after its bundle file is replaced by one under a
+    new revision, which OPA loads by watching the file; the original is copied
+    back afterwards. Yields the new revision."""
+
+    async def compose(*arguments: str) -> None:
+        command = ["docker", "compose", "--profile", "test", *arguments]
+        await anyio.run_process(command, cwd=PYPROJECT.parent)
+
+    async def reporting(expected: str) -> None:
+        for _ in range(150):
+            if await revision(connections) == expected:
+                return
+            await anyio.sleep(0.2)
+        raise AssertionError(f"OPA never reported revision {expected}")
+
+    original, replaced = directory / "bundle.tar.gz", directory / "replaced.tar.gz"
+    before = await revision(connections)
+    new = f"replaced-{uuid4().hex[:12]}"
+    await compose("cp", "opa-test:/bundle.tar.gz", str(original))
+    replaced_bundle(original, replaced, new)
+    try:
+        await compose("cp", str(replaced), "opa-test:/bundle.tar.gz")
+        await reporting(new)
+        yield new
+    finally:
+        await compose("cp", str(original), "opa-test:/bundle.tar.gz")
+        await reporting(before)
 
 
 def fake_opa(outcome: str, reason: str, revision: str) -> httpx.AsyncClient:

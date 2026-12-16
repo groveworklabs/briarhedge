@@ -38,10 +38,11 @@ COPY --from=revision /revision /revision
 RUN opa build --bundle /policy --capabilities /capabilities.json --ignore "*_test.rego" \
       --revision "$(cat /revision)" --output /bundle.tar.gz
 
-# The OPA server loading the one built bundle. Decision logging stays off.
+# The OPA server loading the one built bundle, and watching it: a bundle copied
+# over /bundle.tar.gz takes effect with its revision. Decision logging stays off.
 FROM opa AS opa-server
 COPY --from=bundle /bundle.tar.gz /bundle.tar.gz
-CMD ["run", "--server", "--addr=0.0.0.0:8181", "--skip-version-check", "--bundle", "/bundle.tar.gz"]
+CMD ["run", "--server", "--addr=0.0.0.0:8181", "--skip-version-check", "--watch", "--bundle", "/bundle.tar.gz"]
 
 FROM python AS build
 COPY --from=uv /uv /usr/local/bin/uv
