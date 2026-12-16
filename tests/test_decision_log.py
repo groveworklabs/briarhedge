@@ -17,7 +17,7 @@ from conftest import (
     serving,
     token,
 )
-from scripted_checker import SECRETS
+from scripted_checker import PLANTED
 from sqlalchemy import Connection, create_engine, text
 
 from briarhedge import decision_log
@@ -45,10 +45,10 @@ async def scenario(
     connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
 ) -> None:
     """Calls that leave every kind of decision, and both reviewer actions,
-    with secrets in the patch, the test output and the receipt."""
-    receipt = [sys.executable, SCRIPTED, "secret-receipt"]
-    secret = configuration(tmp_path, uv_cache, checker="secret", receipt=receipt)
-    async with serving(secret, connections) as app:
+    with markers planted in the patch, the test output and the receipt."""
+    receipt = [sys.executable, SCRIPTED, "planted-receipt"]
+    planted = configuration(tmp_path, uv_cache, checker="planted", receipt=receipt)
+    async with serving(planted, connections) as app:
         await call(app, "agent-a", "read_receipt", "parcel-desk")
         await call(app, "agent-a", "check_patch", "parcel-desk")
         opened = await call(
@@ -182,17 +182,17 @@ async def test_nothing_the_agent_wrote_or_any_credential_appears(
     connections: Connections, database: Connection, tmp_path: Path, uv_cache: str
 ) -> None:
     await scenario(connections, database, tmp_path, uv_cache)
-    # The secrets did reach the database, and the gateway's answers.
+    # The markers did reach the database.
     stored = database.execute(
         text("SELECT patch, test_summary FROM stored_copies")
     ).all()
-    assert (SECRETS[0], SECRETS[1]) in [tuple(row) for row in stored]
+    assert (PLANTED[0], PLANTED[1]) in [tuple(row) for row in stored]
 
     lines = await logged(connections)
     text_ = json.dumps(lines)
 
-    for secret in [*SECRETS, "SECRET-", token("agent-a"), token("agent-b")]:
-        assert secret.strip() not in text_
+    for planted in [*PLANTED, "PLANTED-", token("agent-a"), token("agent-b")]:
+        assert planted.strip() not in text_
     for line in lines:
         assert set(line) <= ALLOWED
 
