@@ -31,7 +31,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
-from sqlalchemy import Row, func, insert, select, update
+from sqlalchemy import URL, Row, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from briarhedge import evidence, policy
@@ -119,7 +119,7 @@ class NotBuilt(Exception):
     revision #18); nothing is recorded."""
 
 
-def database(url: str) -> AsyncEngine:
+def database(url: str | URL) -> AsyncEngine:
     """An engine that acts as the gateway's role on every connection, whatever
     the login, so the gateway holds only that role's privileges."""
     return create_async_engine(url, connect_args={"options": f"-c role={ROLE}"})

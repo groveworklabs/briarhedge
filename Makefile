@@ -18,7 +18,7 @@ OPA := docker compose run --rm --build --quiet-build opa-cli
 REGAL := docker compose run --rm --build --quiet-build regal
 AUDIT := uv run pip-audit --require-hashes --disable-pip --progress-spinner off -r /dev/stdin
 
-.PHONY: setup browsers lint format test test-services parcel-desk policy-test build audit
+.PHONY: setup browsers demo reviewer-password agent-token lint format test test-services parcel-desk policy-test build audit
 
 setup:
 	uv sync --locked
@@ -75,3 +75,17 @@ build:
 # pipefail, so a stale lock that stops `uv export` cannot pass as a clean audit.
 audit:
 	set -o pipefail; uv export --locked --all-groups --no-emit-project | $(AUDIT)
+
+# The scripted demo on a fresh database: PostgreSQL keeps its data in memory,
+# so taking the stack down empties it. Credentials stay until `down --volumes`.
+demo:
+	docker compose --profile demo down
+	docker compose --profile demo build
+	docker compose --profile demo run --rm demo
+	docker compose --profile demo run --rm --no-deps decision-log
+
+# This stack's reviewer password and agent token, read from their volume.
+reviewer-password:
+	@docker compose run --rm --no-deps --quiet-pull --entrypoint cat setup /run/briarhedge/demo/reviewer_password; echo
+agent-token:
+	@docker compose run --rm --no-deps --quiet-pull --entrypoint cat setup /run/briarhedge/demo/agent_token; echo

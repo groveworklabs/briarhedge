@@ -1,4 +1,5 @@
-"""Alembic runs the migrations through the async engine at BRIARHEDGE_DATABASE_URL."""
+"""Alembic runs the migrations through an async engine: at the URL its caller
+passes as the attribute `url`, or else at BRIARHEDGE_DATABASE_URL."""
 
 import asyncio
 import os
@@ -17,9 +18,8 @@ def run_migrations(connection: Connection) -> None:
 
 
 async def main() -> None:
-    engine = create_async_engine(
-        os.environ["BRIARHEDGE_DATABASE_URL"], poolclass=pool.NullPool
-    )
+    url = context.config.attributes.get("url") or os.environ["BRIARHEDGE_DATABASE_URL"]
+    engine = create_async_engine(url, poolclass=pool.NullPool)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(run_migrations)

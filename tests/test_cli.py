@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from briarhedge.cli import main
+from briarhedge.cli import database_url, main
 
 EXAMPLE = Path(__file__).parents[1] / "config" / "briarhedge.example.toml"
 
@@ -62,4 +62,23 @@ def test_the_gateway_needs_its_database_and_opa(
 
     assert exited.value.code == (
         "briarhedge gateway: set BRIARHEDGE_DATABASE_URL, BRIARHEDGE_OPA_URL"
+    )
+
+
+def test_a_database_password_comes_from_the_file_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "database_password").write_text("from-the-file\n")
+    url = "postgresql+psycopg://briarhedge_gateway@postgres/postgres"
+    monkeypatch.setenv("BRIARHEDGE_DATABASE_URL", url)
+    monkeypatch.setenv(
+        "BRIARHEDGE_DATABASE_PASSWORD_FILE", str(tmp_path / "database_password")
+    )
+
+    found = database_url("gateway")
+
+    assert (found.username, found.password, found.host) == (
+        "briarhedge_gateway",
+        "from-the-file",
+        "postgres",
     )

@@ -41,7 +41,7 @@ from fastapi.responses import (
 )
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
-from sqlalchemy import func, literal, select
+from sqlalchemy import URL, func, literal, select
 from sqlalchemy.dialects.postgresql import insert as upsert
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from starlette.middleware.sessions import SessionMiddleware
@@ -114,7 +114,7 @@ def _utc(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
-def database(url: str) -> AsyncEngine:
+def database(url: str | URL) -> AsyncEngine:
     """An engine that acts as the review service's role on every connection."""
     return create_async_engine(url, connect_args={"options": f"-c role={ROLE}"})
 
