@@ -350,6 +350,8 @@ async def _open(
             test_summary=checked.test_summary,
         )
     )
+    # Requested at the decision's clock reading, and expiring REVIEW_TIME after
+    # it, less the part of a second dropped to give the expiry to the second.
     expires_at = now.replace(microsecond=0) + REVIEW_TIME
     review_id = await connection.scalar(
         insert(review_requests)
@@ -357,6 +359,7 @@ async def _open(
             operation_id=record["operation_id"],
             action_record_id=record_id,
             policy_revision=outcome.policy_revision,
+            requested_at=now,
             expires_at=expires_at,
         )
         .returning(review_requests.c.review_id)
