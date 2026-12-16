@@ -17,6 +17,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from briarhedge.config import Name
+from briarhedge.policy import REVISION
 from briarhedge.tables import (
     action_records,
     approvals,
@@ -27,7 +28,7 @@ from briarhedge.tables import (
 
 Tool = Literal["read_receipt", "check_patch", "publish_preview"]
 Code = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z-]*$")]
-Revision = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]+$")]
+Revision = Annotated[str, StringConstraints(pattern=REVISION)]
 Digest = Annotated[str, StringConstraints(pattern=r"^sha256:[0-9a-f]{64}$")]
 
 

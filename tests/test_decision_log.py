@@ -15,6 +15,7 @@ from conftest import (
     as_role,
     call,
     configuration,
+    fake_opa,
     runs,
     serving,
     token,
@@ -265,3 +266,35 @@ async def test_an_argument_no_record_can_carry_is_refused_and_the_log_still_writ
     [line] = await decision_log.lines(connections[0])
     assert isinstance(line, decision_log.Decision)
     assert (line.operation_id, line.outcome) == (operation_id, "review")
+
+
+@pytest.mark.parametrize("revision", ["release 2", "2026-12-16T10:00:00Z", "v0.2+1"])
+async def test_a_policy_revision_no_record_can_carry_blocks_and_the_log_still_writes(
+    connections: Connections,
+    database: Connection,
+    tmp_path: Path,
+    uv_cache: str,
+    revision: str,
+) -> None:
+    engine, _, runners = connections
+    config = configuration(tmp_path, uv_cache)
+    async with (
+        fake_opa("allow", "declared", revision) as opa,
+        serving(config, (engine, opa, runners)) as app,
+    ):
+        refused = [
+            await call(app, "agent-a", tool, "parcel-desk")
+            for tool in ["read_receipt", "check_patch"]
+        ]
+
+    assert all(
+        result.is_error and "blocked: policy-unavailable" in result.content[0].text
+        for result in refused
+    )
+    assert runs(tmp_path) == []
+    lines = await decision_log.lines(connections[0])
+    assert [
+        (line.outcome, line.reason, line.policy_revision)
+        for line in lines
+        if isinstance(line, decision_log.Decision)
+    ] == [("error", "policy-unavailable", None)] * 2
