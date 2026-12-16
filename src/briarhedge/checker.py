@@ -1,14 +1,14 @@
-"""The bundled checker: runs one nickname check on the patch in the current
-directory and prints a checker_response/v1 answer.
+"""The bundled checker: runs one nickname check on the patch in the checkout the
+runner names in CHECKOUT, and prints a checker_response/v1 answer.
 
     python -m briarhedge.checker --parcel-desk DIR [--wheels DIR] CHECK
 
 The first DIR holds parcel-desk at the pinned tag. The patch is every
-difference between its app/ and the current directory that no in-tree
-.gitignore excludes. The check runs on app/ with the patch applied, never on the
-current directory, so the patch is exactly what was checked and the current
-directory is only read. A patch that is not UTF-8 stops the checker
-with no answer. The check is the fixture's own run_check.py; with
+difference between its app/ and the checkout that no in-tree .gitignore
+excludes. The check runs on app/ with the patch applied, never on the checkout,
+so the patch is exactly what was checked and the checkout is only read: nothing
+in it runs but that copy, inside the check. A patch that is not UTF-8 stops the
+checker with no answer. The check is the fixture's own run_check.py; with
 --wheels it installs only from that directory, offline.
 
 The verdict is pass when every case in the check's report passed, fail when a
@@ -167,7 +167,7 @@ def main(argv: list[str] | None = None) -> None:
         args.check,
         args.parcel_desk.resolve(),
         args.wheels and args.wheels.resolve(),
-        Path.cwd(),
+        Path(os.environ["CHECKOUT"]),
     )
     print(json.dumps(answer))
 

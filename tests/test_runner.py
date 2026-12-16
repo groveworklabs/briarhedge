@@ -1,4 +1,4 @@
-"""The checker runner runs a checker in its checkout with only the configured
+"""The checker runner runs a checker on its checkout with only the configured
 variables and a fresh temporary directory, one run per checkout at a time; the
 gateway reads its answer, and anything but an answer blocks."""
 
@@ -20,7 +20,14 @@ from briarhedge.evidence import Unavailable, check
 from briarhedge.messages import Malformed
 
 SCRIPTED = Path(__file__).with_name("scripted_checker.py")
-FIXED = {"TMPDIR", "HOME", "PYTHONDONTWRITEBYTECODE", "PYTEST_ADDOPTS"}
+FIXED = {
+    "TMPDIR",
+    "HOME",
+    "CHECKOUT",
+    "PYTHONDONTWRITEBYTECODE",
+    "PYTHONSAFEPATH",
+    "PYTEST_ADDOPTS",
+}
 
 pytestmark = pytest.mark.anyio
 
@@ -102,8 +109,11 @@ async def test_a_timeout_is_unavailable_and_kills_the_whole_check(
 async def test_a_command_that_cannot_start_is_unavailable(
     client: httpx.AsyncClient, tmp_path: Path
 ) -> None:
+    environment = scripted(tmp_path, "pass").model_copy(
+        update={"checker": [str(tmp_path / "missing")]}
+    )
     with pytest.raises(Unavailable, match="502"):
-        await check(client, scripted(tmp_path / "missing", "pass"))
+        await check(client, environment)
 
 
 async def test_an_unreachable_runner_is_unavailable(tmp_path: Path) -> None:
@@ -139,14 +149,35 @@ async def test_the_environment_is_only_the_configured_variables(
     # The runner's own settings win over a configured variable.
     assert first["environment"]["PYTHONDONTWRITEBYTECODE"] == "1"
     assert first["environment"]["PYTEST_ADDOPTS"] == "-p no:cacheprovider"
-    assert (
-        await anyio.Path(first["cwd"]).resolve() == await anyio.Path(tmp_path).resolve()
-    )
-    # A fresh, empty temporary directory for each run, removed afterwards.
+    assert first["environment"]["PYTHONSAFEPATH"] == "1"
+    # The command learns where the checkout is, but never starts in it.
+    assert first["environment"]["CHECKOUT"] == str(tmp_path)
+    # A fresh, empty temporary directory for each run, its working directory,
+    # removed afterwards.
     tmp = first["environment"]["TMPDIR"]
+    assert await anyio.Path(first["cwd"]).resolve() == await anyio.Path(tmp).resolve()
     assert first["tmp_entries"] == second["tmp_entries"] == []
     assert tmp != second["environment"]["TMPDIR"]
     assert not await anyio.Path(tmp).exists()
+
+
+async def test_python_never_imports_from_its_working_directory(
+    client: httpx.AsyncClient, tmp_path: Path
+) -> None:
+    # A check may write where a later Python process of the same run starts.
+    probe = (
+        "import importlib, json, pathlib\n"
+        "pathlib.Path('planted.py').write_text('')\n"
+        "importlib.invalidate_caches()\n"
+        "try:\n    import planted\n"
+        "except ImportError:\n    print(json.dumps('ignored'))\n"
+        "else:\n    print(json.dumps('imported'))\n"
+    )
+    environment = scripted(tmp_path, "pass").model_copy(
+        update={"checker": [sys.executable, "-c", probe]}
+    )
+
+    assert await run(client, environment) == "ignored"
 
 
 async def test_one_run_per_checkout_at_a_time(
