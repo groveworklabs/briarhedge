@@ -114,8 +114,10 @@ async def test_a_passing_patch_opens_a_review_and_stores_what_was_checked(
         row["policy_revision"],
     )
     # Counted on the database's clock from the request, to the second.
-    waited = review["expires_at"] - review["requested_at"]
-    assert timedelta(minutes=9, seconds=59) < waited <= timedelta(minutes=10)
+    requested_at = review["requested_at"]
+    assert review["expires_at"] == requested_at.replace(microsecond=0) + timedelta(
+        minutes=10
+    )
     # The stored patch is what was checked: its digest recomputes.
     assert stored["action_record_id"] == row["action_record_id"]
     recomputed = "sha256:" + hashlib.sha256(stored["patch"].encode()).hexdigest()
