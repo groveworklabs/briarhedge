@@ -265,6 +265,7 @@ def runs(tmp_path: Path) -> list[str]:
 # leaves them.
 
 REVIEWER_PASSWORD = "correct horse battery staple"
+SITE = "http://127.0.0.1:8401"
 
 
 @pytest.fixture
@@ -328,3 +329,14 @@ def pending_review(
             .returning(review_requests.c.review_id)
         )
     )
+
+
+@pytest.fixture
+async def site(
+    reviewer_config: Config, database: Connection, database_url: str
+) -> AsyncIterator[httpx.AsyncClient]:
+    engine = review.database(database_url)
+    transport = httpx.ASGITransport(review.app(reviewer_config, engine))
+    async with httpx.AsyncClient(transport=transport, base_url=SITE) as client:
+        yield client
+    await engine.dispose()

@@ -4,32 +4,18 @@ Security Policy without scripts on every response; escapes the diff; and
 records an approval, dispatching nothing."""
 
 import re
-from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 import pytest
-from conftest import REVIEWER_PASSWORD, pending_review, token
+from conftest import REVIEWER_PASSWORD, SITE, pending_review, token
 from sqlalchemy import Connection, text
 
 from briarhedge import review
-from briarhedge.config import Config
 
-SITE = "http://127.0.0.1:8401"
 HOSTILE = 'diff --git a/x b/x\n+<script>alert("agent")</script><b>bold</b>\n'
 
 pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-async def site(
-    reviewer_config: Config, database: Connection, database_url: str
-) -> AsyncIterator[httpx.AsyncClient]:
-    engine = review.database(database_url)
-    transport = httpx.ASGITransport(review.app(reviewer_config, engine))
-    async with httpx.AsyncClient(transport=transport, base_url=SITE) as client:
-        yield client
-    await engine.dispose()
 
 
 def csrf(page: httpx.Response) -> str:

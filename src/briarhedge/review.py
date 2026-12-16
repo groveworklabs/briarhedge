@@ -8,6 +8,11 @@ port, the reviewer's password alone, checked with hashlib.scrypt off the event
 loop, and the database role briarhedge_review on every connection, which may
 insert approvals and read only what a reviewer needs.
 
+It also serves the read-only preview listing, GET /previews, as
+preview_listing/v1 from committed rows: each preview's operation ID, preview ID
+and patch digest, the only columns its role may read. The listing grants
+nothing, so it needs no sign-in, and no MCP tool returns or links to it.
+
 The diff is text the agent wrote, so every response carries a Content Security
 Policy with script-src 'none', and the templates escape everything. Every
 request must name a loopback Host, and a loopback Origin when it names one. The
@@ -28,7 +33,12 @@ from uuid import UUID
 
 import anyio
 from fastapi import FastAPI, Form, Request
-from fastapi.responses import PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import func, literal, select
@@ -39,7 +49,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from briarhedge.config import Config
-from briarhedge.tables import action_records, approvals, review_requests, stored_copies
+from briarhedge.tables import (
+    action_records,
+    approvals,
+    previews,
+    review_requests,
+    stored_copies,
+)
 
 ROLE = "briarhedge_review"
 LOOPBACK_HOSTS = ["127.0.0.1", "localhost"]
@@ -166,6 +182,27 @@ def app(config: Config, engine: AsyncEngine) -> FastAPI:
     @review.get("/health")
     async def health() -> PlainTextResponse:
         return PlainTextResponse("ok\n")
+
+    @review.get("/previews")
+    async def listing() -> JSONResponse:
+        query = select(
+            previews.c.operation_id, previews.c.preview_id, previews.c.patch_digest
+        ).order_by(previews.c.operation_id, previews.c.preview_id)
+        async with engine.connect() as connection:
+            written = (await connection.execute(query)).all()
+        return JSONResponse(
+            {
+                "message": "preview_listing/v1",
+                "previews": [
+                    {
+                        "operation_id": row.operation_id,
+                        "preview_id": str(row.preview_id),
+                        "patch_digest": row.patch_digest,
+                    }
+                    for row in written
+                ],
+            }
+        )
 
     @review.get("/sign-in")
     async def sign_in_form(request: Request) -> Response:
