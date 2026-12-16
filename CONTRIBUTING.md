@@ -151,7 +151,7 @@ The host needs [uv](https://docs.astral.sh/uv/) and Docker; Docker runs PostgreS
 | `make format` | Rewrites Python and Rego in place. |
 | `make test` | Starts PostgreSQL and OPA from the Compose test profile on loopback, clones the pinned `parcel-desk` tag (`make parcel-desk`), runs pytest and that tag's schema test, then `alembic upgrade head` and `alembic check`. |
 | `make parcel-desk` | Clones the pinned `parcel-desk` tag into `.parcel-desk/` and fails unless it is at the pinned commit with no local changes. |
-| `make policy-test` | Runs `opa test --fail-on-empty` with a coverage threshold of 100%. |
+| `make policy-test` | Generates one `opa test` case per row of the expectation table that OPA decides, then runs them and the policy's own tests with `--fail-on-empty` and a coverage threshold of 100%. |
 | `make build` | Builds the policy bundle, inside the OPA image, and the Briarhedge image. |
 | `make audit` | Runs pip-audit over `uv export --locked`. |
 | `docker compose up` | Runs PostgreSQL, OPA, the checker runner, the gateway on `127.0.0.1:8400` and the review service on `127.0.0.1:8401`. |

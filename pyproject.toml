@@ -6,6 +6,7 @@ license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.3.10",
     "sqlalchemy[asyncio]>=2.1.10",
     "uvicorn>=0.57.0",
@@ -43,4 +44,4 @@ select = ["E", "F", "W", "I", "B", "UP", "DTZ", "ASYNC"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["src", "tests"]
+files = ["src", "tests", "expectations"]
