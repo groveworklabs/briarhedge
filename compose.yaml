@@ -40,7 +40,9 @@ services:
 
   gateway:
     <<: *briarhedge
-    command: [gateway, --host, 0.0.0.0]
+    # Placeholder hashes until the demo (#15) brings its own configuration.
+    command: [gateway, --host, 0.0.0.0, --config, /etc/briarhedge/briarhedge.toml]
+    volumes: ["./config/briarhedge.example.toml:/etc/briarhedge/briarhedge.toml:ro"]
     ports: ["127.0.0.1:8400:8400"]
     networks: [gateway, gateway-db, gateway-opa, gateway-checker]
     healthcheck:
