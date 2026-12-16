@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -174,4 +175,26 @@ async def test_files_planted_in_the_checkout_change_neither_answer(
     assert answer.test_summary.splitlines()[0] == "show-nickname: fail"
     for name in planted:
         assert f"diff --git a/{name} b/{name}\n" in answer.patch
+    assert rendered == (EXAMPLES / "receipt-ord-1001.txt").read_text(encoding="utf-8")
+
+
+async def test_installer_configuration_a_check_leaves_behind_changes_no_answer(
+    ask: Any, uv_cache: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every run starts in a folder of its own inside one temporary folder that
+    # a check can write, as /tmp is in the runner; uv reads configuration from
+    # the folders above the one it starts in.
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(shared))
+    (shared / "uv.toml").write_text('index-url = "http://127.0.0.1:9/simple"\n')
+    checkout = export(tmp_path / "checkout")
+
+    answer = await ask(checkout)
+    transport = httpx.ASGITransport(runner.app())
+    async with httpx.AsyncClient(transport=transport) as client:
+        rendered = await receipt(client, environment(checkout, uv_cache))
+
+    assert (answer.verdict, answer.patch) == ("fail", "")
+    assert answer.test_summary.splitlines()[0] == "show-nickname: fail"
     assert rendered == (EXAMPLES / "receipt-ord-1001.txt").read_text(encoding="utf-8")

@@ -74,9 +74,11 @@ class Git:
 
 
 def uv_environment(scratch: Path, wheels: Path | None) -> dict[str, str]:
-    """This environment for uv, with this Python; with wheels, offline and
-    installing only from them."""
-    environment = dict(os.environ, UV_PYTHON=sys.executable)
+    """This environment for uv, with this Python and no configuration file: uv
+    would read one from any folder above where it runs, which a check in the
+    runner's shared /tmp can write. With wheels, offline and installing only
+    from them."""
+    environment = dict(os.environ, UV_PYTHON=sys.executable, UV_NO_CONFIG="1")
     if wheels is not None:
         environment |= {
             "UV_OFFLINE": "1",
