@@ -5,6 +5,7 @@ OPA leaves failing closed to its caller: an undefined decision is a 200 with no
 result. So every answer is checked here, and nothing is cached.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +14,8 @@ import httpx
 PATH = "/v1/data/briarhedge/decision"
 OUTCOMES = frozenset({"allow", "deny", "review"})
 TIMEOUT = httpx.Timeout(5.0)
+# The policy revisions every record and the decision log can carry.
+REVISION = r"^[A-Za-z0-9._-]+$"
 
 
 class PolicyError(Exception):
@@ -63,6 +66,6 @@ def _revision(answer: dict[str, Any]) -> str:
         raise PolicyError("OPA reports no single policy bundle")
     (bundle,) = bundles.values()
     revision = bundle.get("revision") if isinstance(bundle, dict) else None
-    if not isinstance(revision, str) or not revision:
-        raise PolicyError("OPA reports no policy revision")
+    if not isinstance(revision, str) or not re.fullmatch(REVISION, revision):
+        raise PolicyError("OPA reports no policy revision the records can carry")
     return revision
