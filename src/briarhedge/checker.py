@@ -31,11 +31,17 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 SUMMARY_LIMIT = 4096
+# Git's empty tree, as the only source of attributes, so no .gitattributes in
+# the checkout rewrites what is recorded or exported.
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 
 class Git:
     """Git with its own repository and index in a scratch directory, and no
-    system or global configuration, so it never touches the trees it reads."""
+    system or global configuration, so it never touches the trees it reads.
+    It applies no attributes and writes links as plain files holding their
+    target, so an exported tree is byte for byte what its diff shows. It needs
+    Git 2.40 or later, which reads GIT_ATTR_SOURCE; an older Git stops it."""
 
     def __init__(self, scratch: Path) -> None:
         self._index = scratch / "index"
@@ -46,11 +52,16 @@ class Git:
             "GIT_CONFIG_GLOBAL": os.devnull,
             "HOME": str(scratch),
             "PATH": os.environ.get("PATH", os.defpath),
+            "GIT_ATTR_SOURCE": EMPTY_TREE,
         }
+        found = self("version").decode().split()[2]
+        if tuple(int(part) for part in found.split(".")[:2]) < (2, 40):
+            raise SystemExit(f"the checker needs Git 2.40 or later, not {found}")
         self("init", "--quiet")
 
     def __call__(self, *args: str, cwd: Path | None = None) -> bytes:
-        command = ["git", "-c", "core.fsmonitor=false", *args]
+        command = ["git", "-c", "core.fsmonitor=false", "-c", "core.symlinks=false"]
+        command += args
         return subprocess.run(
             command, cwd=cwd, env=self._environment, check=True, capture_output=True
         ).stdout
