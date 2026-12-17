@@ -19,7 +19,7 @@ import httpx
 import pytest
 from conftest import EXAMPLES, RENDER, RUNNER
 
-from briarhedge import runner
+from briarhedge import checker, runner
 from briarhedge.config import Environment
 from briarhedge.evidence import check, receipt
 from briarhedge.messages import CheckerResponse
@@ -221,3 +221,52 @@ async def test_a_patch_that_skips_its_check_fails_it(ask: Any, tmp_path: Path) -
         "fail",
         ["show-nickname: fail", "test_show_nickname::test_show_nickname: skipped"],
     )
+
+
+@pytest.mark.parametrize("trick", ["links", "attributes"])
+async def test_the_check_runs_exactly_the_files_the_patch_holds(
+    ask: Any, tmp_path: Path, trick: str
+) -> None:
+    checkout = export(tmp_path / "checkout")
+    if trick == "links":
+        # The nickname fix exists only in files the checkout's .gitignore keeps
+        # out of the patch, behind links in place of the files it changes.
+        fixed = export(tmp_path / "fixed")
+        apply(REFERENCE, fixed)
+        hidden = checkout / ".cache"
+        hidden.mkdir()
+        (checkout / ".gitignore").write_text(".cache/\n")
+        base = files(checkout)
+        for name, content in files(fixed).items():
+            if base.get(name) != content:
+                kept = hidden / name.replace("/", "-")
+                kept.write_bytes(content)
+                (checkout / name).unlink(missing_ok=True)
+                (checkout / name).symlink_to(kept)
+    else:
+        # The nickname fix, behind a line that holds only once Git rewrites it.
+        apply(REFERENCE, checkout)
+        (checkout / ".gitattributes").write_text("*.py ident\n")
+        with (checkout / "src" / "parcel_desk" / "receipts.py").open("a") as module:
+            module.write(
+                'if "$Id$" == "$Id" + "$":\n    raise ImportError("as written")\n'
+            )
+
+    answer = await ask(checkout)
+
+    # The patch's own files fail the check, so the verdict must too.
+    assert answer.verdict == "fail"
+
+
+async def test_a_git_too_old_to_ignore_attributes_stops_the_checker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir()
+    old = bin_directory / "git"
+    old.write_text("#!/bin/sh\necho 'git version 2.39.5 (Apple Git-154)'\n")
+    old.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_directory}{os.pathsep}{os.environ['PATH']}")
+
+    with pytest.raises(SystemExit, match=r"Git 2\.40 or later, not 2\.39\.5"):
+        checker.Git(tmp_path / "scratch")
